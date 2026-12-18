@@ -753,6 +753,7 @@
   .quick-preview{font-size:11px;color:var(--muted);line-height:1.5;min-height:17px}
   .quick-preview.valid{color:var(--brand)}
   .quick-preview.error{color:var(--danger)}
+  .quick-preview .quick-warn{display:block;margin-top:2px;color:var(--muted);font-weight:400}
   .quick-defaults summary{font-size:11px;color:var(--muted);cursor:pointer;width:max-content;max-width:100%;padding:3px 0}
   .quick-defaults[open] summary{margin-bottom:8px}
   .quick-defaults .add-row input,.quick-defaults .add-row select{min-height:38px}
@@ -3419,50 +3420,76 @@
     let subject = $('taskSubject').value || '英语';
     let priority = $('taskPriority').value || 'medium';
     let estMin = Number($('taskEstimate').value) || 25;
-    let match = text.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
-    if (match) {
-      const d = validDate(match[1], match[2], match[3]);
+    // 冲突记录：采用值 + 被忽略的多个取值，仅用于预览提示，不改变解析优先级
+    const ignoredDates = [];
+    const ignoredMins = [];
+    const ignoredSubjects = [];
+    let dateLabel = '';
+    let estLabel = '';
+    let subjectLabel = '';
+    let match;
+    const consumeAll = (list, adopt, labelOf) => {
+      const ignored = adopt ? list.slice(1) : list;
+      list.forEach((m) => { text = text.replace(m[0], ' '); });
+      return ignored.map(labelOf);
+    };
+    let all = Array.from(text.matchAll(/(\d{4})-(\d{1,2})-(\d{1,2})/g));
+    if (all.length) {
+      const d = validDate(all[0][1], all[0][2], all[0][3]);
       if (!d) return { error: '日期无效' };
-      dateKey = toKey(d);
-      dateSet = true;
-      text = text.replace(match[0], ' ');
+      const adopt = !dateSet;
+      if (adopt) { dateKey = toKey(d); dateSet = true; dateLabel = all[0][0]; }
+      ignoredDates.push(...consumeAll(all, adopt, (m) => m[0]));
     }
-    match = text.match(/(\d{1,2})月(\d{1,2})[日号]/);
-    if (match) {
+    all = Array.from(text.matchAll(/(\d{1,2})月(\d{1,2})[日号]/g));
+    if (all.length) {
       const now = new Date();
-      let d = validDate(now.getFullYear(), match[1], match[2]);
+      let d = validDate(now.getFullYear(), all[0][1], all[0][2]);
       if (!d) return { error: '日期无效' };
       const todayDate = new Date(); todayDate.setHours(0, 0, 0, 0);
-      if (d < todayDate) d = validDate(now.getFullYear() + 1, match[1], match[2]);
-      if (!dateSet) { dateKey = toKey(d); dateSet = true; }
-      text = text.replace(match[0], ' ');
+      if (d < todayDate) d = validDate(now.getFullYear() + 1, all[0][1], all[0][2]);
+      const adopt = !dateSet;
+      if (adopt) { dateKey = toKey(d); dateSet = true; dateLabel = all[0][0]; }
+      ignoredDates.push(...consumeAll(all, adopt, (m) => m[0]));
     }
     // 「每周三」需先于「周X」处理：既设置每周重复，又取下一个该星期几，避免「每」残留与过期日期
-    match = text.match(/每周([一二三四五六日天])/);
-    if (match) {
+    all = Array.from(text.matchAll(/每周([一二三四五六日天])/g));
+    if (all.length) {
       repeat = 'weekly';
-      if (!dateSet) {
-        const offset = { 一: 0, 二: 1, 三: 2, 四: 3, 五: 4, 六: 5, 日: 6, 天: 6 }[match[1]];
+      const adopt = !dateSet;
+      if (adopt) {
+        const offset = { 一: 0, 二: 1, 三: 2, 四: 3, 五: 4, 六: 5, 日: 6, 天: 6 }[all[0][1]];
         const todayDate = new Date(); todayDate.setHours(0, 0, 0, 0);
         let target = addDays(weekStart(todayDate), offset);
         if (target < todayDate) target = addDays(target, 7);
         dateKey = toKey(target);
         dateSet = true;
+        dateLabel = all[0][0];
       }
-      text = text.replace(match[0], ' ');
+      ignoredDates.push(...consumeAll(all, adopt, (m) => m[0]));
     }
-    match = text.match(/(下|本|这)?周([一二三四五六日天])/);
-    if (match) {
-      const offset = { 一: 0, 二: 1, 三: 2, 四: 3, 五: 4, 六: 5, 日: 6, 天: 6 }[match[2]];
-      const start = addDays(weekStart(new Date()), match[1] === '下' ? 7 : 0);
-      if (!dateSet) { dateKey = toKey(addDays(start, offset)); dateSet = true; }
-      text = text.replace(match[0], ' ');
+    all = Array.from(text.matchAll(/(下|本|这)?周([一二三四五六日天])/g));
+    if (all.length) {
+      const adopt = !dateSet;
+      if (adopt) {
+        const offset = { 一: 0, 二: 1, 三: 2, 四: 3, 五: 4, 六: 5, 日: 6, 天: 6 }[all[0][2]];
+        const start = addDays(weekStart(new Date()), all[0][1] === '下' ? 7 : 0);
+        dateKey = toKey(addDays(start, offset));
+        dateSet = true;
+        dateLabel = all[0][0];
+      }
+      ignoredDates.push(...consumeAll(all, adopt, (m) => m[0]));
     }
-    match = text.match(/今天|明天|后天/);
-    if (match) {
-      const days = match[0] === '明天' ? 1 : match[0] === '后天' ? 2 : 0;
-      if (!dateSet) { dateKey = toKey(addDays(new Date(), days)); dateSet = true; }
-      text = text.replace(match[0], ' ');
+    all = Array.from(text.matchAll(/今天|明天|后天/g));
+    if (all.length) {
+      const adopt = !dateSet;
+      if (adopt) {
+        const days = all[0][0] === '明天' ? 1 : all[0][0] === '后天' ? 2 : 0;
+        dateKey = toKey(addDays(new Date(), days));
+        dateSet = true;
+        dateLabel = all[0][0];
+      }
+      ignoredDates.push(...consumeAll(all, adopt, (m) => m[0]));
     }
     match = text.match(/每天|每日/);
     if (match) {
@@ -3481,10 +3508,10 @@
         }
       }
     }
-    const subjectTags = Array.from(text.matchAll(/#([^\s!@#]+)/g));
-    for (const tag of subjectTags) {
+    const subjectTags = [];
+    for (const tag of Array.from(text.matchAll(/#([^\s!@#]+)/g))) {
       if (!SUBJECT_COLORS[tag[1]]) return { error: `未知科目「${tag[1]}」` };
-      subject = tag[1];
+      subjectTags.push({ value: tag[1], label: tag[0] });
       text = text.replace(tag[0], ' ');
     }
     match = text.match(/!([^\s@#]+)/);
@@ -3499,40 +3526,64 @@
       priority = { 高: 'high', 中: 'medium', 低: 'low' }[match[1]];
       text = text.replace(match[0], ' ');
     }
-    match = text.match(/@([^\s#]+)/);
-    if (match) {
-      const value = match[1].match(/^(\d{1,3})(?:分钟|分)?$/);
+    const atAll = Array.from(text.matchAll(/@([^\s#]+)/g));
+    if (atAll.length) {
+      const value = atAll[0][1].match(/^(\d{1,3})(?:分钟|分)?$/);
       if (!value) return { error: '时长格式无效，请使用 @45 或 @45分' };
       estMin = Number(value[1]);
-      text = text.replace(match[0], ' ');
+      estLabel = atAll[0][0];
+      ignoredMins.push(...consumeAll(atAll, true, (m) => m[0]));
+      // @ 已给出时长时，额外的「N 分钟」同样视为被忽略的时长
+      const cnAll = Array.from(text.matchAll(/(^|\s)(\d{1,3})\s*(?:分钟|分)(?=\s|$)/g));
+      ignoredMins.push(...consumeAll(cnAll, false, (m) => `${m[2]}分钟`));
     } else {
-      match = text.match(/(^|\s)(\d{1,3})\s*(?:分钟|分)(?=\s|$)/);
-      if (match) {
-        estMin = Number(match[2]);
-        text = text.replace(match[0], ' ');
+      const cnAll = Array.from(text.matchAll(/(^|\s)(\d{1,3})\s*(?:分钟|分)(?=\s|$)/g));
+      if (cnAll.length) {
+        estMin = Number(cnAll[0][2]);
+        estLabel = `${cnAll[0][2]}分钟`;
+        ignoredMins.push(...consumeAll(cnAll, true, (m) => `${m[2]}分钟`));
       }
     }
-    match = text.match(/(^|\s)(英语|专业课|数学|语文|计算机|其他)(?=\s|$)/);
-    if (match) {
-      subject = match[2];
-      text = text.replace(match[0], ' ');
+    const plainAll = Array.from(text.matchAll(/(^|\s)(英语|专业课|数学|语文|计算机|其他)(?=\s|$)/g));
+    if (plainAll.length) {
+      subject = plainAll[0][2];
+      subjectLabel = plainAll[0][2];
+      ignoredSubjects.push(...subjectTags.map((t) => t.label));
+      ignoredSubjects.push(...consumeAll(plainAll, true, (m) => m[2]));
+    } else if (subjectTags.length) {
+      const picked = subjectTags[subjectTags.length - 1];
+      subject = picked.value;
+      subjectLabel = picked.label;
+      ignoredSubjects.push(...subjectTags.slice(0, -1).map((t) => t.label));
     }
     const title = text.replace(/\s+/g, ' ').trim();
     if (!title) return { error: '缺少任务标题' };
     if (!Number.isInteger(estMin) || estMin < 5 || estMin > 240) return { error: '预计时长须为 5–240 分钟的整数' };
-    return { task: { dateKey, title: title.slice(0, 120), subject, priority, estMin, repeat } };
+    const warnings = [];
+    const mergeIgnored = (list) => Array.from(new Set(list.filter((x) => x && x !== subjectLabel)));
+    const ignoredDateList = mergeIgnored(ignoredDates).filter((label) => label !== dateLabel);
+    const ignoredMinList = mergeIgnored(ignoredMins).filter((label) => label !== estLabel);
+    const ignoredSubjectList = mergeIgnored(ignoredSubjects);
+    if (ignoredDateList.length) warnings.push(`日期：采用 ${dateLabel || dateKey}，已忽略 ${ignoredDateList.join('、')}`);
+    if (ignoredMinList.length) warnings.push(`时长：采用 ${estLabel || `${estMin} 分钟`}，已忽略 ${ignoredMinList.join('、')}`);
+    if (ignoredSubjectList.length) warnings.push(`科目：采用 ${subjectLabel || subject}，已忽略 ${ignoredSubjectList.join('、')}`);
+    return { task: { dateKey, title: title.slice(0, 120), subject, priority, estMin, repeat }, warnings };
   }
   function parseQuickLines(value) {
     const lines = String(value || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     if (!lines.length) return { error: '请输入任务内容', tasks: [] };
     if (lines.length > 200) return { error: '每次最多添加 200 条任务', tasks: [] };
     const tasks = [];
+    const warnings = [];
     for (let i = 0; i < lines.length; i++) {
       const result = parseQuickTask(lines[i], selectedKey);
       if (result.error) return { error: `第 ${i + 1} 行：${result.error}`, tasks: [] };
       tasks.push(result.task);
+      if (result.warnings && result.warnings.length) {
+        warnings.push(lines.length > 1 ? `第 ${i + 1} 行：${result.warnings.join('；')}` : result.warnings.join('；'));
+      }
     }
-    return { tasks };
+    return { tasks, warnings };
   }
   function autoGrowQuickInput() {
     const input = $('taskTitle');
@@ -3543,6 +3594,7 @@
     const box = $('quickPreview');
     const value = $('taskTitle').value;
     box.className = 'quick-preview';
+    box.textContent = '';
     if (!value.trim()) {
       box.textContent = `默认添加到 ${selectedKey} · 可识别日期、#科目、!优先级、@分钟、每天/每周/每月`;
       return;
@@ -3554,11 +3606,20 @@
       return;
     }
     box.classList.add('valid');
+    let main;
     if (result.tasks.length === 1) {
       const t = result.tasks[0];
-      box.textContent = `${t.dateKey} · ${t.subject} · ${PRIORITY_LABELS[t.priority]}优先级 · ${t.estMin}分钟${t.repeat !== 'none' ? ' · ' + REPEAT_LABELS[t.repeat] + '重复' : ''} · ${t.title}`;
+      main = `${t.dateKey} · ${t.subject} · ${PRIORITY_LABELS[t.priority]}优先级 · ${t.estMin}分钟${t.repeat !== 'none' ? ' · ' + REPEAT_LABELS[t.repeat] + '重复' : ''} · ${t.title}`;
     } else {
-      box.textContent = `可一次添加 ${result.tasks.length} 条任务，共 ${result.tasks.reduce((sum, t) => sum + t.estMin, 0)} 分钟`;
+      main = `可一次添加 ${result.tasks.length} 条任务，共 ${result.tasks.reduce((sum, t) => sum + t.estMin, 0)} 分钟`;
+    }
+    box.textContent = main;
+    const warnings = result.warnings || [];
+    if (warnings.length) {
+      const tip = document.createElement('span');
+      tip.className = 'quick-warn';
+      tip.textContent = `⚠ ${warnings.slice(0, 3).join('；')}${warnings.length > 3 ? ` 等 ${warnings.length} 处冲突` : ''}`;
+      box.appendChild(tip);
     }
   }
   function addQuickTasks() {
