@@ -833,6 +833,14 @@
   .habit-day.done i{background:var(--success);border-color:var(--success)}
   .habit-day.today i{box-shadow:0 0 0 3px rgba(var(--brand-rgb),.13)}
   .habit-check.done{background:rgba(18,183,106,.1);border-color:rgba(18,183,106,.25);color:var(--success)}
+  /* 归档习惯：不计入本周统计，保留历史记录，可随时恢复 */
+  .habit-archive{margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)}
+  .habit-archive[hidden]{display:none}
+  .habit-archive summary{font-size:11.5px;color:var(--muted);cursor:pointer;user-select:none;font-weight:600}
+  .habit-archive-list{display:flex;flex-direction:column;gap:8px;margin-top:9px}
+  .habit-archived-item{display:flex;align-items:center;gap:8px;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card-soft)}
+  .habit-archived-info{flex:1;min-width:0}
+  .habit-archived-item .habit-name{color:var(--muted)}
 
   /* ---------- report ---------- */
   .report-actions{display:flex;gap:6px;flex-wrap:wrap}
@@ -1681,6 +1689,10 @@
           <span class="remind-hint" id="habitRemindHint">页面打开时到点提醒未打卡的习惯</span>
         </div>
         <div class="habit-list" id="habitList"></div>
+        <details class="habit-archive" id="habitArchive" hidden>
+          <summary>已归档 <span id="habitArchiveCount">0</span> 个</summary>
+          <div class="habit-archive-list" id="habitArchiveList"></div>
+        </details>
         <div class="empty-state" id="habitEmpty">
           <span class="es-icon" aria-hidden="true">🌱</span>
           <p class="es-text">还没有习惯</p>
@@ -2835,6 +2847,8 @@
         title: String(h.title || '').trim().slice(0, 60),
         target: Math.max(1, Math.min(7, Math.round(Number(h.target) || 7))),
         records,
+        // 归档标记：旧数据没有该字段时默认未归档，历史记录完整保留
+        archived: !!h.archived,
         createdAt: Number(h.createdAt) || Date.now()
       };
     }).filter((h) => h.title);
@@ -3423,7 +3437,8 @@
       const subject = p.subject || '其他';
       subjectMinutes[subject] = (subjectMinutes[subject] || 0) + (Number(p.minutes) || 0);
     });
-    const habitDetails = state.habits.map((h) => {
+    // 归档习惯不再进入周目标分母，也不计入周统计（历史记录仍保留在 state.habits 中）
+    const habitDetails = state.habits.filter((h) => !h.archived).map((h) => {
       const actual = Object.keys(h.records || {}).filter((key) => h.records[key] && key >= start && key <= end).length;
       return { id: h.id, title: h.title, actual, target: h.target };
     });
@@ -3639,13 +3654,17 @@
   function renderHabits() {
     const tk = todayKey();
     const range = weekRange(new Date());
-    $('habitEmpty').hidden = state.habits.length > 0;
-    const habitMet = state.habits.filter((h) => {
+    const active = state.habits.filter((h) => !h.archived);
+    const archived = state.habits.filter((h) => h.archived);
+    $('habitEmpty').hidden = active.length > 0 || archived.length > 0;
+    const habitMet = active.filter((h) => {
       const weekCount = Object.keys(h.records || {}).filter((key) => h.records[key] && key >= range.start && key <= range.end).length;
       return weekCount >= (Number(h.target) || 1);
     }).length;
-    $('habitFoldMeta').textContent = state.habits.length ? `本周 ${habitMet}/${state.habits.length} 已达标` : '近 7 天';
-    $('habitList').innerHTML = state.habits.map((h) => {
+    $('habitFoldMeta').textContent = active.length
+      ? `本周 ${habitMet}/${active.length} 已达标`
+      : (archived.length ? `已归档 ${archived.length} 个` : '近 7 天');
+    $('habitList').innerHTML = active.map((h) => {
       const todayDone = !!h.records[tk];
       const weekCount = Object.keys(h.records).filter((key) => h.records[key] && key >= range.start && key <= range.end).length;
       const weekPct = habitRatePct(weekCount, h.target);
@@ -3656,6 +3675,7 @@
       return `<div class="habit-item" data-habit="${esc(h.id)}">
         <div class="habit-top"><div class="habit-info"><div class="habit-name">${esc(h.title)}</div><div class="habit-meta">本周 ${weekCount}/${h.target} 次 · 连续 ${habitStreak(h)} 天<span class="habit-month">本月 ${monthDays} 天</span>${weekCount >= (Number(h.target) || 1) ? '<span class="habit-done-tag">本周已达标</span>' : ''}</div><div class="habit-bar" aria-hidden="true"><span style="width:${weekPct}%"></span></div></div>
           <button type="button" class="btn tiny ghost habit-check${todayDone ? ' done' : ''}" data-habit-toggle aria-pressed="${todayDone}">${todayDone ? '今日已打卡' : '今日打卡'}</button>
+          <button type="button" class="btn tiny ghost" data-habit-archive title="归档后不计入本周统计，可随时恢复">归档</button>
           <button type="button" class="del" data-habit-delete aria-label="删除习惯">×</button></div>
         <div class="habit-days">${days.map((d) => {
           const key = toKey(d);
@@ -3668,6 +3688,18 @@
             return `<i class="${h.records[key] ? 'done' : ''}${key === tk ? ' today' : ''}" title="${key}${h.records[key] ? ' 已打卡' : ''}"></i>`;
           }).join('')}</div>
         </details>
+      </div>`;
+    }).join('');
+    // 已归档：保留历史记录，恢复后重新参与本周统计
+    $('habitArchive').hidden = archived.length === 0;
+    $('habitArchiveCount').textContent = archived.length;
+    $('habitArchiveList').innerHTML = archived.map((h) => {
+      const total = Object.keys(h.records || {}).filter((key) => h.records[key]).length;
+      const last = Object.keys(h.records || {}).filter((key) => h.records[key]).sort().pop();
+      return `<div class="habit-archived-item" data-habit-archived="${esc(h.id)}">
+        <div class="habit-archived-info"><div class="habit-name">${esc(h.title)}</div><div class="habit-meta">累计 ${total} 天${last ? ' · 最近 ' + last : ' · 暂无记录'}</div></div>
+        <button type="button" class="btn tiny ghost" data-habit-restore>恢复</button>
+        <button type="button" class="del" data-habit-delete aria-label="永久删除习惯">×</button>
       </div>`;
     }).join('');
   }
@@ -4688,7 +4720,7 @@
     const hhmm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
     const tk = todayKey();
     if (s.habitRemindOn && hhmm >= s.habitRemindTime && s.habitRemindLog !== tk) {
-      const pending = state.habits.filter((h) => !h.records[tk]);
+      const pending = state.habits.filter((h) => !h.archived && !h.records[tk]);
       if (pending.length) {
         s.habitRemindLog = tk;
         saveState();
@@ -4924,7 +4956,7 @@
       if (mins > 0) activeDays.add(p.date);
     });
     let habitCount = 0;
-    state.habits.forEach((h) => {
+    state.habits.filter((h) => !h.archived).forEach((h) => {
       Object.keys(h.records || {}).forEach((key) => {
         if (h.records[key] && key >= range.start && key <= range.end) habitCount++;
       });
@@ -6725,7 +6757,7 @@
     if (!title) { $('habitTitle').focus(); return; }
     if (state.habits.length >= 100) { toast('最多添加 100 个习惯'); return; }
     const target = Math.max(1, Math.min(7, Math.round(Number($('habitTarget').value) || 7)));
-    state.habits.push({ id: uid(), title: title.slice(0, 60), target, records: {}, createdAt: Date.now() });
+    state.habits.push({ id: uid(), title: title.slice(0, 60), target, records: {}, archived: false, createdAt: Date.now() });
     $('habitTitle').value = '';
     saveState();
     renderAll();
@@ -6757,11 +6789,44 @@
       renderAll();
       return;
     }
+    if (e.target.closest('[data-habit-archive]')) {
+      habit.archived = true;
+      saveState();
+      renderAll();
+      $('habitArchive').open = true;
+      toast(`已归档「${habit.title}」，历史记录保留，可随时恢复`);
+      return;
+    }
     if (!e.target.closest('[data-habit-delete]')) return;
     const removed = state.habits.splice(idx, 1)[0];
     saveState();
     renderAll();
     showToast('已删除习惯', '撤销', () => {
+      state.habits.splice(Math.min(idx, state.habits.length), 0, removed);
+      saveState();
+      renderAll();
+      toast('已恢复习惯');
+    });
+  });
+  // 已归档习惯：恢复或永久删除
+  $('habitArchiveList').addEventListener('click', (e) => {
+    const item = e.target.closest('[data-habit-archived]');
+    if (!item) return;
+    const idx = state.habits.findIndex((h) => h.id === item.dataset.habitArchived);
+    if (idx < 0) return;
+    const habit = state.habits[idx];
+    if (e.target.closest('[data-habit-restore]')) {
+      habit.archived = false;
+      saveState();
+      renderAll();
+      toast(`已恢复「${habit.title}」，重新计入本周统计`);
+      return;
+    }
+    if (!e.target.closest('[data-habit-delete]')) return;
+    const removed = state.habits.splice(idx, 1)[0];
+    saveState();
+    renderAll();
+    showToast('已永久删除习惯', '撤销', () => {
       state.habits.splice(Math.min(idx, state.habits.length), 0, removed);
       saveState();
       renderAll();
