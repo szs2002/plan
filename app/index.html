@@ -578,6 +578,14 @@
   .week-template-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:12.5px;font-weight:600;margin-bottom:9px;flex-wrap:wrap}
   .template-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
   .template-hint{margin:9px 0 0;line-height:1.55}
+  /* 考期节奏：按剩余周数折算的每周应完成量 */
+  .exam-pace{margin-bottom:14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card-soft)}
+  .exam-pace-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:12.5px;font-weight:600;flex-wrap:wrap}
+  .exam-pace-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:10px}
+  .exam-pace-stats b{display:block;font-size:16px;font-variant-numeric:tabular-nums}
+  .exam-pace-stats span{font-size:11.5px;color:var(--muted)}
+  .exam-pace-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;flex-wrap:wrap}
+  .exam-setting-hint{margin:-2px 0 2px;line-height:1.55}
   .subject-row{margin-bottom:10px}
   .subject-row:last-child{margin-bottom:0}
   .subject-name{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px}
@@ -1600,6 +1608,21 @@
           </span>
         </summary>
         <div class="fold-body">
+        <div class="exam-pace" id="examPace" hidden>
+          <div class="exam-pace-head">
+            <span id="examPaceTitle">距离考期</span>
+            <span class="muted small" id="examPaceSub"></span>
+          </div>
+          <div class="exam-pace-stats">
+            <div><b id="examPaceFocus">—</b><span>每周专注分钟</span></div>
+            <div><b id="examPaceTask">—</b><span>每周任务数</span></div>
+            <div><b id="examPaceDone">—</b><span>本周已完成</span></div>
+          </div>
+          <div class="exam-pace-foot">
+            <span class="muted small exam-pace-hint" id="examPaceHint"></span>
+            <button type="button" class="btn tiny ghost" id="applyExamPace" hidden>套用为本周目标</button>
+          </div>
+        </div>
         <form id="weekGoalsForm" class="week-goals-form">
           <div class="field-row">
             <div class="field"><label for="weekFocusTarget">专注目标（分钟）</label><input id="weekFocusTarget" type="number" min="0" max="10080" step="5" placeholder="例如 600"></div>
@@ -2132,6 +2155,17 @@
     </div>
     <div class="field-row">
       <div class="field">
+        <label for="setExamFocusTotal">考期总专注目标（分钟）</label>
+        <input id="setExamFocusTotal" type="number" min="0" max="999999" step="30" placeholder="例如 12000">
+      </div>
+      <div class="field">
+        <label for="setExamTaskTotal">考期总任务目标</label>
+        <input id="setExamTaskTotal" type="number" min="0" max="99999" placeholder="例如 400">
+      </div>
+    </div>
+    <p class="muted small exam-setting-hint">填写总目标后，会按距离考期的剩余周数折算每周应完成量；留空表示不设置。</p>
+    <div class="field-row">
+      <div class="field">
         <label for="setFocusMin">专注时长（分钟）</label>
         <input id="setFocusMin" type="number" min="1" max="180" value="25">
       </div>
@@ -2548,6 +2582,9 @@
       planName: '学习自律计划',
       examName: '',
       examDate: '',
+      // 考期总目标：0 表示未设置，仅用于按剩余周数折算每周节奏
+      examFocusTotal: 0,
+      examTaskTotal: 0,
       focusMin: 25,
       breakMin: 5,
       longBreakMin: 15,
@@ -2683,6 +2720,9 @@
     s.longBreakMin = Math.max(1, Math.min(90, Number(s.longBreakMin) || 15));
     s.longBreakInterval = Math.max(0, Math.min(12, Math.round(Number(s.longBreakInterval)) || 4));
     s.dailyPomoGoal = Math.max(1, Math.min(24, Math.round(Number(s.dailyPomoGoal)) || 8));
+    // 考期总目标：旧数据无该字段按 0（未设置）处理，不参与任何既有统计
+    s.examFocusTotal = Math.max(0, Math.min(999999, Math.round(Number(s.examFocusTotal)) || 0));
+    s.examTaskTotal = Math.max(0, Math.min(99999, Math.round(Number(s.examTaskTotal)) || 0));
     s.strictMode = !!s.strictMode;
     s.preAlert = s.preAlert !== false;
     const mix = isObj(s.noiseMix) ? s.noiseMix : {};
@@ -3503,6 +3543,59 @@
       return `<div><div class="goal-progress-head"><span>${g.label}</span><b>${g.actual} / ${g.target || '未设目标'}${g.target ? ' ' + g.unit : ''}</b></div><div class="progress"><div style="width:${percent}%"></div></div></div>`;
     }).join('');
     renderWeekTemplates();
+    renderExamPace();
+  }
+  // 考期节奏：距离考期的天数折算为剩余周数（含本周，不足一周按一周计）
+  function examPaceInfo() {
+    const s = state.settings;
+    if (!s.examDate || !isDateKey(s.examDate)) return null;
+    const target = parseKey(s.examDate);
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const days = Math.round((target - today) / 86400000);
+    if (!Number.isFinite(days) || days < 0) return null;
+    const weeks = Math.max(1, Math.ceil((days + 1) / 7));
+    const focusTotal = Math.max(0, Number(s.examFocusTotal) || 0);
+    const taskTotal = Math.max(0, Number(s.examTaskTotal) || 0);
+    return {
+      days,
+      weeks,
+      focusTotal,
+      taskTotal,
+      focusWeekly: focusTotal ? Math.ceil(focusTotal / weeks) : 0,
+      taskWeekly: taskTotal ? Math.ceil(taskTotal / weeks) : 0
+    };
+  }
+  function renderExamPace() {
+    const box = $('examPace');
+    if (!box) return;
+    const info = examPaceInfo();
+    box.hidden = !info;
+    if (!info) return;
+    const s = state.settings;
+    $('examPaceTitle').textContent = `距离考期还有 ${info.weeks} 周（${info.days} 天）`;
+    $('examPaceSub').textContent = s.examName || s.examDate;
+    const stats = getWeekStats(toKey(weekStart(new Date())));
+    const hasGoal = !!(info.focusWeekly || info.taskWeekly);
+    $('examPaceFocus').textContent = info.focusWeekly || '—';
+    $('examPaceTask').textContent = info.taskWeekly || '—';
+    $('examPaceDone').textContent = `${stats.focus} 分钟 / ${stats.taskDone} 个`;
+    $('applyExamPace').hidden = !hasGoal;
+    if (!hasGoal) {
+      $('examPaceHint').textContent = '在设置里填写考期总专注 / 总任务目标，即可按剩余周数折算每周节奏。';
+      return;
+    }
+    const parts = [];
+    if (info.focusWeekly) {
+      parts.push(stats.focus >= info.focusWeekly
+        ? `专注已达成（${stats.focus}/${info.focusWeekly} 分钟）`
+        : `专注还差 ${info.focusWeekly - stats.focus} 分钟`);
+    }
+    if (info.taskWeekly) {
+      parts.push(stats.taskDone >= info.taskWeekly
+        ? `任务已达成（${stats.taskDone}/${info.taskWeekly} 个）`
+        : `任务还差 ${info.taskWeekly - stats.taskDone} 个`);
+    }
+    $('examPaceHint').textContent = '本周：' + parts.join(' · ');
   }
   function weekTargetSnapshot() {
     const config = getWeekConfig(toKey(weekStart(new Date())));
@@ -5932,6 +6025,8 @@
     $('setPlanName').value = s.planName || '';
     $('setExamName').value = s.examName || '';
     $('setExamDate').value = s.examDate || '';
+    $('setExamFocusTotal').value = s.examFocusTotal || '';
+    $('setExamTaskTotal').value = s.examTaskTotal || '';
     $('setFocusMin').value = s.focusMin;
     $('setBreakMin').value = s.breakMin;
     $('setLongBreakMin').value = s.longBreakMin;
@@ -6541,6 +6636,17 @@
     renderAll();
     toast('本周目标已保存');
   });
+  // 考期节奏：把按剩余周数折算的每周目标写入本周
+  $('applyExamPace').onclick = () => {
+    const info = examPaceInfo();
+    if (!info || (!info.focusWeekly && !info.taskWeekly)) { toast('请先在设置里填写考期总目标'); return; }
+    const config = ensureWeekConfig(toKey(weekStart(new Date())));
+    if (info.focusWeekly) config.focusTarget = info.focusWeekly;
+    if (info.taskWeekly) config.taskTarget = info.taskWeekly;
+    saveState();
+    renderWeekGoals();
+    toast('已按考期节奏更新本周目标');
+  };
   // 周目标模板：命名保存、套用、覆盖、删除
   $('weekTemplateSelect').addEventListener('change', () => {
     const t = selectedWeekTemplate();
@@ -7890,6 +7996,8 @@
     s.planName = $('setPlanName').value.trim() || '学习自律计划';
     s.examName = $('setExamName').value.trim();
     s.examDate = $('setExamDate').value;
+    s.examFocusTotal = Math.max(0, Math.min(999999, Math.round(Number($('setExamFocusTotal').value)) || 0));
+    s.examTaskTotal = Math.max(0, Math.min(99999, Math.round(Number($('setExamTaskTotal').value)) || 0));
     const focusMin = Math.max(1, Math.min(180, Number($('setFocusMin').value) || 25));
     const breakMin = Math.max(1, Math.min(60, Number($('setBreakMin').value) || 5));
     const longBreakMin = Math.max(1, Math.min(90, Number($('setLongBreakMin').value) || 15));
