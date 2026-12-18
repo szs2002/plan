@@ -3127,6 +3127,8 @@
       if (active) btn.setAttribute('aria-current', 'page');
       else btn.removeAttribute('aria-current');
     });
+    // 切换到待刷新视图时补渲染；未变更的视图保留现有 DOM
+    if (dirtyViews.has(name)) renderView(name);
   }
 
   /* ============ 渲染：顶部 ============ */
@@ -3694,15 +3696,20 @@
   }
 
   /* ============ 渲染：复习队列 ============ */
+  // 导航上的待复习角标独立渲染，保证任意视图下都能即时更新
+  function renderDueBadge() {
+    const n = dueKnowledge().length;
+    const navBadge = $('dueNavBadge');
+    if (navBadge) {
+      navBadge.hidden = n === 0;
+      navBadge.textContent = n > 99 ? '99+' : String(n);
+    }
+  }
   function renderReviewQueue() {
     const due = dueKnowledge();
     $('reviewQueueCount').textContent = String(due.length);
     $('queueToTasks').disabled = due.length === 0;
-    const navBadge = $('dueNavBadge');
-    if (navBadge) {
-      navBadge.hidden = due.length === 0;
-      navBadge.textContent = due.length > 99 ? '99+' : String(due.length);
-    }
+    renderDueBadge();
     const upcoming = state.knowledge
       .filter((k) => !k.done && k.nextReview && k.nextReview > todayKey())
       .sort((a, b) => a.nextReview.localeCompare(b.nextReview))[0];
@@ -4064,8 +4071,13 @@
       liveEl.textContent = `${pad(Math.floor(elapsed / 60))}:${pad(elapsed % 60)}`;
     }
 
+    renderTimerTitle();
+  }
+
+  // 标题栏与计时状态相关，但和当前视图无关：单独渲染，切换到其他视图时也能保持更新
+  function renderTimerTitle() {
     document.title = timer.running
-      ? `${mm}:${ss} · ${timer.phase === 'focus' ? '专注中' : '休息中'}`
+      ? `${pad(Math.floor(timer.remaining / 60))}:${pad(timer.remaining % 60)} · ${timer.phase === 'focus' ? '专注中' : '休息中'}`
       : (state.settings.planName || '学习自律计划');
   }
 
@@ -4369,17 +4381,13 @@
     return n;
   }
 
-  function renderBadges() {
-    const unlocked = [];
-    const locked = [];
-    BADGES.forEach((b) => {
+  // 成就解锁判定带写库与提示副作用，和视图无关地执行；DOM 渲染只在复盘视图进行
+  function checkBadges() {
+    const fresh = BADGES.filter((b) => {
       let ok = false;
       try { ok = !!b.check(); } catch (err) { ok = false; }
-      if (ok) unlocked.push(b); else locked.push(b);
+      return ok && !state.badges[b.id];
     });
-
-    // 记录新解锁（首次渲染静默补记历史，之后才弹提示）
-    const fresh = unlocked.filter((b) => !state.badges[b.id]);
     if (fresh.length) {
       fresh.forEach((b) => { state.badges[b.id] = Date.now(); });
       saveState();
@@ -4388,7 +4396,10 @@
       }
     }
     badgesInitialized = true;
+  }
 
+  function renderBadges() {
+    const unlocked = BADGES.filter((b) => !!state.badges[b.id]);
     $('badgeSummary').textContent = `已解锁 ${unlocked.length} / ${BADGES.length}`;
     $('badgeGrid').innerHTML = BADGES.map((b) => {
       const got = !!state.badges[b.id];
@@ -4672,36 +4683,38 @@
     $('moodText').textContent = mood ? `已记录：${MOOD_LABELS[mood.score] || ''}` : '记录今天的状态，帮助复盘';
   }
 
+  /* ============ 按需渲染 ============ */
+  // 视图 → 渲染函数：一次操作只重绘当前视图，其余视图打脏标记，切换视图时补渲染
+  const VIEW_RENDERERS = {
+    plan: [renderCalendar, renderTasks, renderOverdue, renderWeekGoals, renderHabits, renderTodayOverview],
+    knowledge: [renderKnowledge, renderMistakes, renderReviewQueue],
+    focus: [renderTimerTaskSelect, renderFocusTaskChips, renderNextUp, renderFocusQuote, renderTimer, renderFocusGoal, renderFocusTimeline, renderNoiseUI, renderCheckin],
+    tools: [renderMusicWindow, renderNetease],
+    review: [renderStats, renderBadges, renderHeatmap, renderMonthReport, renderWeeklyReport, renderSubjectGoals, renderReview]
+  };
+  const dirtyViews = new Set();
+  let viewsHydrated = false;
+
+  function renderView(name) {
+    (VIEW_RENDERERS[name] || []).forEach((fn) => fn());
+    dirtyViews.delete(name);
+  }
+
   function renderAll() {
+    // 跨视图区域：顶部倒计时与标题、导航待复习角标、提醒开关、成就解锁判定
     renderHeader();
-    renderCalendar();
-    renderTasks();
-    renderOverdue();
-    renderKnowledge();
-    renderMistakes();
-    renderReviewQueue();
-    renderWeekGoals();
-    renderSubjectGoals();
-    renderHabits();
-    renderMusicWindow();
-    renderNetease();
-    renderTimerTaskSelect();
-    renderFocusTaskChips();
-    renderNextUp();
+    renderTimerTitle();
+    renderDueBadge();
     renderReminderSettings();
-    renderFocusQuote();
-    renderTimer();
-    renderFocusGoal();
-    renderFocusTimeline();
-    renderNoiseUI();
-    renderTodayOverview();
-    renderStats();
-    renderBadges();
-    renderHeatmap();
-    renderMonthReport();
-    renderWeeklyReport();
-    renderCheckin();
-    renderReview();
+    checkBadges();
+    // 首次渲染把五个视图铺满，之后只重绘当前视图，其余打脏标记等切换时补渲染
+    if (!viewsHydrated) {
+      viewsHydrated = true;
+      Object.keys(VIEW_RENDERERS).forEach((name) => renderView(name));
+      return;
+    }
+    Object.keys(VIEW_RENDERERS).forEach((name) => dirtyViews.add(name));
+    renderView(activeView);
   }
 
   /* ============ 番茄钟逻辑 ============ */
@@ -4844,7 +4857,9 @@
     const rem = Math.max(0, Math.ceil((timer.endAt - Date.now()) / 1000));
     if (rem !== timer.remaining) {
       timer.remaining = rem;
-      renderTimer();
+      // 专注页可见时才重绘计时区，其他视图只更新标题并标记待刷新
+      if (activeView === 'focus') renderTimer();
+      else { renderTimerTitle(); dirtyViews.add('focus'); }
     }
     if (timer.phase === 'focus' && state.settings.preAlert && !timer.preAlerted && rem > 0 && rem <= 60) {
       timer.preAlerted = true;
