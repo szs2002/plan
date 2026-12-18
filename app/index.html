@@ -1385,6 +1385,10 @@
   /* 音乐卡片为深色底，说明摘要需用浅色文字 */
   .music-card .mc-note,.music-card .mc-note summary{color:rgba(224,230,255,.62)}
   .music-card .mc-note p{color:rgba(224,230,255,.5)}
+  @media (max-width:760px){
+    /* 命令面板在移动端同样保证 44px 触摸行高 */
+    .search-results button{min-height:44px}
+  }
 </style>
 </head>
 <body>
@@ -2346,9 +2350,9 @@
 </div>
 
 <div class="search-pop" id="searchPop" hidden>
-  <div class="search-panel" role="dialog" aria-label="全局搜索">
+  <div class="search-panel" role="dialog" aria-label="命令面板与全局搜索">
     <div class="search-head">
-      <input id="globalSearchInput" type="search" placeholder="搜索任务、知识点、错题…（Ctrl/⌘+K）" aria-label="全局搜索" role="combobox" aria-autocomplete="list" aria-controls="searchResults" aria-expanded="false">
+      <input id="globalSearchInput" type="search" placeholder="搜索任务、知识点、错题，或输入命令…（Ctrl/⌘+K）" aria-label="搜索或执行命令" role="combobox" aria-autocomplete="list" aria-controls="searchResults" aria-expanded="false">
       <button type="button" class="del" id="searchClose" aria-label="关闭">×</button>
     </div>
     <p class="search-summary" id="searchSummary" role="status" aria-live="polite" hidden></p>
@@ -7127,8 +7131,9 @@
     $('globalSearchInput').value = '';
     $('globalSearchInput').setAttribute('aria-expanded', 'true');
     $('searchSummary').hidden = true;
-    $('searchResults').setAttribute('role', 'list');
-    $('searchResults').innerHTML = '<li class="search-empty"><p class="se-text">搜索任务、知识点和错题</p><p class="se-sub">输入关键词后按 ↑ ↓ 选择，Enter 打开，Esc 关闭</p></li>';
+    $('searchResults').setAttribute('role', 'listbox');
+    // 空输入时直接展示命令，Ctrl/⌘+K 即可当命令面板用
+    performGlobalSearch();
     setTimeout(() => $('globalSearchInput').focus(), 40);
   }
   function closeGlobalSearch(restoreFocus) {
@@ -7139,6 +7144,68 @@
     $('globalSearchInput').removeAttribute('aria-activedescendant');
     if (restoreFocus !== false && searchOpener && searchOpener.isConnected) searchOpener.focus();
     searchOpener = null;
+  }
+  function gotoViewInput(view, inputId) {
+    switchView(view);
+    setTimeout(() => {
+      const el = $(inputId);
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 80);
+  }
+  // 命令面板：与搜索结果共用同一列表、键盘与点击逻辑，命令排在前面便于直接执行
+  const SEARCH_COMMANDS = [
+    { id: 'new-task', title: '新建任务', meta: '计划', keywords: 'new task add 添加 新建 任务 计划',
+      run: () => gotoViewInput('plan', 'taskTitle') },
+    { id: 'new-knowledge', title: '添加知识点', meta: '知识', keywords: 'knowledge add 添加 新建 知识点',
+      run: () => gotoViewInput('knowledge', 'knowInput') },
+    { id: 'start-focus', title: '开始 25 分钟专注', meta: '专注', keywords: 'focus pomodoro start 开始 专注 番茄 25',
+      run: () => {
+        if (timer.running) { switchView('focus'); toast('专注进行中，已切换到专注页'); return; }
+        state.settings.focusMin = 25;
+        saveState();
+        switchView('focus');
+        resetTimer('focus');
+        startTimer();
+        toast('已开始 25 分钟专注');
+      } },
+    { id: 'review-mistakes', title: '复习今日错题', meta: '知识', keywords: 'mistake review 错题 复习 今日',
+      run: () => {
+        switchView('knowledge');
+        if (!dueMistakes().length) { toast('今天没有到期错题'); return; }
+        mistakeReviewMode = true;
+        mistakeReviewIndex = 0;
+        if (mistakeReviewRandom) shuffleMistakeQueue();
+        renderMistakes();
+      } },
+    { id: 'export-report', title: '导出本周周报', meta: '复盘', keywords: 'export report 导出 周报 下载 markdown',
+      run: () => { switchView('review'); downloadWeeklyReport(); } },
+    { id: 'view-plan', title: '切换到计划', meta: '视图', keywords: 'view plan 计划 任务', run: () => switchView('plan') },
+    { id: 'view-focus', title: '切换到专注', meta: '视图', keywords: 'view focus 专注 番茄', run: () => switchView('focus') },
+    { id: 'view-knowledge', title: '切换到知识', meta: '视图', keywords: 'view knowledge 知识 复习', run: () => switchView('knowledge') },
+    { id: 'view-review', title: '切换到复盘', meta: '视图', keywords: 'view review 复盘 统计 周报', run: () => switchView('review') },
+    { id: 'view-tools', title: '切换到工具', meta: '视图', keywords: 'view tools 工具 音乐 备份', run: () => switchView('tools') },
+    { id: 'open-settings', title: '打开设置', meta: '全局', keywords: 'settings 设置 偏好 备份 数据', run: () => openSettings() },
+    { id: 'toggle-theme', title: '切换主题', meta: '全局', keywords: 'theme dark light 主题 深色 浅色 跟随系统',
+      run: () => { const btn = $('themeBtn'); if (btn) btn.click(); } }
+  ];
+  function commandOptionHTML(cmd, idx, q) {
+    return `<li role="presentation"><button type="button" role="option" aria-selected="false" id="sr-opt-${idx}" data-search-type="command" data-search-id="${cmd.id}">
+      <span class="sr-title">${highlightHit(cmd.title, q)}</span><span class="sr-meta">${esc(cmd.meta)}</span>
+    </button></li>`;
+  }
+  function renderSearchCommands(q) {
+    const ul = $('searchResults');
+    const matched = q ? SEARCH_COMMANDS.filter((c) => `${c.title} ${c.keywords}`.toLowerCase().includes(q)) : SEARCH_COMMANDS;
+    if (!matched.length) return 0;
+    let idx = 0;
+    ul.setAttribute('role', 'listbox');
+    ul.innerHTML = `<li class="search-group-head" role="presentation"><span>命令</span><span class="sg-count">${matched.length}</span></li>`
+      + matched.map((c) => commandOptionHTML(c, idx++, q)).join('');
+    searchOptions = Array.from(ul.querySelectorAll('[role="option"]'));
+    if (searchOptions.length) setSearchActive(0);
+    return matched.length;
   }
   function performGlobalSearch() {
     const raw = $('globalSearchInput').value.trim();
@@ -7151,16 +7218,21 @@
     if (!q) {
       summary.hidden = true;
       summary.textContent = '';
-      ul.setAttribute('role', 'list');
-      ul.innerHTML = '<li class="search-empty"><p class="se-text">搜索任务、知识点和错题</p><p class="se-sub">输入关键词后按 ↑ ↓ 选择，Enter 打开，Esc 关闭</p></li>';
+      renderSearchCommands('');
       return;
     }
     const groups = [
+      { type: 'command', label: '命令', items: [] },
       { type: 'task', label: '任务', items: [] },
       { type: 'knowledge', label: '知识点', items: [] },
       { type: 'mistake', label: '错题', items: [] }
     ];
-    const groupOf = { task: groups[0], knowledge: groups[1], mistake: groups[2] };
+    const groupOf = { command: groups[0], task: groups[1], knowledge: groups[2], mistake: groups[3] };
+    SEARCH_COMMANDS.forEach((c) => {
+      const hay = `${c.title} ${c.keywords}`;
+      if (!hay.toLowerCase().includes(q)) return;
+      groupOf.command.items.push({ type: 'command', id: c.id, title: c.title, hay, meta: c.meta });
+    });
     Object.keys(state.tasks).forEach((dayKey) => {
       (state.tasks[dayKey] || []).forEach((t) => {
         const hay = [t.title, t.notes].concat((t.subtasks || []).map((s) => s.title)).join('\n');
@@ -7189,6 +7261,7 @@
         <div class="se-actions">
           <button type="button" class="btn tiny ghost" data-search-goto="plan" data-empty-action="taskTitle">+ 新建任务</button>
           <button type="button" class="btn tiny ghost" data-search-goto="knowledge" data-empty-action="knowInput">+ 添加知识点</button>
+          <button type="button" class="btn tiny ghost" data-search-commands>查看全部命令</button>
         </div>
       </li>`;
       return;
@@ -7196,7 +7269,7 @@
     // 保持原有类型顺序（任务 → 知识点 → 错题），总量超过 20 条时只展示前 20 条
     let budget = 20;
     let optIdx = 0;
-    const counts = groups.map((g) => `${g.label} ${g.items.length}`);
+    const counts = groups.filter((g) => g.items.length).map((g) => `${g.label} ${g.items.length}`);
     const parts = groups.map((g) => {
       const items = g.items.slice(0, Math.max(0, budget));
       budget -= items.length;
@@ -7220,6 +7293,21 @@
   }
   function openSearchResult(type, id, dayKey) {
     closeGlobalSearch(false);
+    if (type === 'command') {
+      const cmd = SEARCH_COMMANDS.find((c) => c.id === id);
+      if (cmd) cmd.run();
+      // 命令执行后若没有自行聚焦（如切换视图），把焦点交给当前导航项，避免落到 body
+      setTimeout(() => {
+        if (document.querySelector('dialog[open]')) return;
+        const active = document.activeElement;
+        const pop = $('searchPop');
+        if (!active || active === document.body || (pop && pop.contains(active))) {
+          const nav = document.querySelector('#appNav .nav-item.active');
+          if (nav) nav.focus();
+        }
+      }, 60);
+      return;
+    }
     if (type === 'task') {
       selectedKey = dayKey || todayKey();
       taskScope = 'day';
@@ -7246,6 +7334,12 @@
   });
   $('globalSearchInput').addEventListener('input', performGlobalSearch);
   $('searchResults').addEventListener('click', (e) => {
+    if (e.target.closest('[data-search-commands]')) {
+      $('globalSearchInput').value = '';
+      performGlobalSearch();
+      $('globalSearchInput').focus();
+      return;
+    }
     const goto = e.target.closest('[data-search-goto]');
     if (goto) {
       // 先切到目标视图，再交给 [data-empty-action] 的全局委托聚焦输入框
