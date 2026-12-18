@@ -619,6 +619,14 @@
   .data-actions{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 6px;padding-top:14px;border-top:1px solid var(--line)}
   .data-actions .btn{flex:1;justify-content:center}
   .dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
+  #reportPreviewDialog{width:min(94vw,600px)}
+  .report-preview{
+    margin:0 0 4px;padding:12px;border:1px solid var(--line);border-radius:12px;
+    background:var(--card-soft);color:var(--text);
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:11.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word;
+    max-height:46vh;overflow:auto;
+  }
 
   /* ---------- toast ---------- */
   .toast{
@@ -1954,7 +1962,7 @@
       <section class="card weekly-report-card app-view" data-view-panel="review" hidden>
         <div class="card-head">
           <div><h2>本周简报</h2><p class="section-caption" id="reportRange"></p></div>
-          <div class="report-actions"><button class="btn tiny ghost" id="copyReportBtn" type="button">复制周报</button><button class="btn tiny ghost" id="downloadReportBtn" type="button">下载 Markdown</button></div>
+          <div class="report-actions"><button class="btn tiny ghost" id="previewReportBtn" type="button">预览</button><button class="btn tiny ghost" id="copyReportBtn" type="button">复制周报</button><button class="btn tiny ghost" id="downloadReportBtn" type="button">下载 Markdown</button></div>
         </div>
         <div class="stat-grid report-stat-grid">
           <div class="stat"><b id="reportTasks">0/0</b><span>完成任务</span><small id="reportTasksCompare">较上周 —</small></div>
@@ -2197,6 +2205,19 @@
       <button type="submit" class="btn primary">保存</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="reportPreviewDialog" aria-labelledby="reportPreviewTitle" aria-describedby="reportPreviewHint">
+  <div class="settings-form">
+    <h2 id="reportPreviewTitle">周报预览</h2>
+    <p class="muted small" id="reportPreviewHint">Markdown 文本，可直接复制到论文或笔记</p>
+    <pre class="report-preview" id="reportPreviewText" tabindex="0"></pre>
+    <div class="dialog-actions">
+      <button type="button" class="btn ghost" id="reportPreviewClose">关闭</button>
+      <button type="button" class="btn ghost" id="reportPreviewCopy">复制 Markdown</button>
+      <button type="button" class="btn primary" id="reportPreviewDownload">下载 .md</button>
+    </div>
+  </div>
 </dialog>
 
 <div class="immersive" id="immersive" hidden aria-label="沉浸播放">
@@ -4596,27 +4617,31 @@
     const previous = getWeekStats(toKey(addDays(weekStart(weekKey), -7)));
     const config = getWeekConfig(weekKey);
     const lines = [
-      `# 学习周报 ${current.start} — ${current.end}`, '',
-      '## 本周概览',
-      `- 完成任务：${current.taskDone}/${current.taskTotal}（${comparisonText(current.taskDone, previous.taskDone).text}）`,
-      `- 专注：${current.focus} 分钟（${comparisonText(current.focus, previous.focus).text}）`,
-      `- 番茄：${current.pomos} 个（${comparisonText(current.pomos, previous.pomos).text}）`,
-      `- 习惯：${current.habitDone}/${current.habitTarget} 次，完成率 ${current.habitRate}%（${comparisonText(current.habitRate, previous.habitRate).text}）`, '',
-      '## 本周目标',
+      `# 学习周报：${current.start} — ${current.end}`, '',
+      '## 一、核心指标', '',
+      '| 指标 | 本周 | 对比 |',
+      '| --- | --- | --- |',
+      `| 完成任务 | ${current.taskDone}/${current.taskTotal} | ${comparisonText(current.taskDone, previous.taskDone).text} |`,
+      `| 专注时长 | ${current.focus} 分钟 | ${comparisonText(current.focus, previous.focus).text} |`,
+      `| 番茄数量 | ${current.pomos} 个 | ${comparisonText(current.pomos, previous.pomos).text} |`,
+      `| 习惯完成率 | ${current.habitRate}%（${current.habitDone}/${current.habitTarget} 次） | ${comparisonText(current.habitRate, previous.habitRate).text} |`, '',
+      '## 二、本周目标', '',
       `- 专注目标：${config.focusTarget ? `${current.focus}/${config.focusTarget} 分钟` : '未设目标'}`,
       `- 任务目标：${config.taskTarget ? `${current.taskDone}/${config.taskTarget} 项` : '未设目标'}`,
       `- 本周重点：${config.note || '未填写'}`, '',
-      '## 科目投入与目标'
+      '## 三、科目投入', '',
+      '| 科目 | 实际投入 | 目标 |',
+      '| --- | --- | --- |'
     ];
     SUBJECTS.forEach(({ name }) => {
       const actual = current.subjectMinutes[name] || 0;
       const target = config.subjectGoals[name] || 0;
-      lines.push(`- ${name}：${actual} 分钟 / ${target ? `${target} 分钟` : '未设目标'}`);
+      lines.push(`| ${name} | ${actual} 分钟 | ${target ? `${target} 分钟` : '未设目标'} |`);
     });
-    lines.push('', '## 习惯记录');
+    lines.push('', '## 四、习惯记录', '');
     if (!current.habitDetails.length) lines.push('本周未设置习惯。');
     else current.habitDetails.forEach((h) => lines.push(`- ${h.title}：${h.actual}/${h.target} 次`));
-    lines.push('', '## 日复盘');
+    lines.push('', '## 五、日复盘');
     let dailyCount = 0;
     for (let i = 0; i < 7; i++) {
       const d = addDays(parseKey(current.start), i);
@@ -4624,16 +4649,17 @@
       const review = state.reviews[key];
       if (!review || (!review.done && !review.low && !review.tomorrow)) continue;
       dailyCount++;
-      lines.push(`### ${d.getMonth() + 1}月${d.getDate()}日 周${WEEK_CHARS[d.getDay()]}`,
+      lines.push('', `### ${d.getMonth() + 1}月${d.getDate()}日 周${WEEK_CHARS[d.getDay()]}`,
         `- 完成：${review.done || '未填写'}`,
         `- 效率：${review.low || '未填写'}`,
-        `- 明日重点：${review.tomorrow || '未填写'}`, '');
+        `- 明日重点：${review.tomorrow || '未填写'}`);
     }
-    if (!dailyCount) lines.push('本周暂无日复盘。', '');
-    lines.push('## 周复盘',
+    if (!dailyCount) lines.push('', '本周暂无日复盘。');
+    lines.push('', '## 六、周复盘', '',
       `- 做得好：${config.review.good || '未填写'}`,
       `- 需要改进：${config.review.bad || '未填写'}`,
-      `- 下周行动：${config.review.next || '未填写'}`, '');
+      `- 下周行动：${config.review.next || '未填写'}`, '',
+      '> 由「学习自律计划」按周一至周日自动统计生成。', '');
     return lines.join('\n');
   }
 
@@ -7215,30 +7241,63 @@
     renderAll();
     toast('周复盘已保存');
   });
-  $('copyReportBtn').onclick = async () => {
+  // 周报：预览、复制（按钮状态反馈）、下载（文件名带周范围）
+  const REPORT_COPY_LABELS = new WeakMap();
+  function flashReportCopy(btn, label, ok) {
+    if (!REPORT_COPY_LABELS.has(btn)) REPORT_COPY_LABELS.set(btn, btn.textContent);
+    clearTimeout(btn.__reportTimer);
+    btn.textContent = label;
+    btn.classList.toggle('done', ok === true);
+    btn.classList.toggle('danger', ok === false);
+    btn.disabled = true;
+    btn.__reportTimer = setTimeout(() => {
+      btn.textContent = REPORT_COPY_LABELS.get(btn) || '复制周报';
+      btn.classList.remove('done', 'danger');
+      btn.disabled = false;
+    }, 1600);
+  }
+  async function copyWeeklyReport(btn) {
     if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+      flashReportCopy(btn, '复制失败', false);
       toast('复制失败：当前浏览器不支持剪贴板，请下载周报');
-      return;
+      return false;
     }
     try {
       await navigator.clipboard.writeText(buildWeeklyReport());
-      toast('周报已复制为 Markdown');
+      flashReportCopy(btn, '已复制 ✓', true);
+      toast('周报已复制为 Markdown，可直接粘贴到论文附录');
+      return true;
     } catch (err) {
+      flashReportCopy(btn, '复制失败', false);
       toast('复制失败：请允许剪贴板权限，或改用下载周报');
+      return false;
     }
-  };
-  $('downloadReportBtn').onclick = () => {
+  }
+  function downloadWeeklyReport() {
     const current = getWeekStats(toKey(weekStart(new Date())));
     const blob = new Blob([buildWeeklyReport()], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `学习周报-${current.start}_${current.end}.md`;
+    a.download = `学习周报-${current.start}_${current.end.slice(5)}.md`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
     toast('周报已下载');
+  }
+  function openReportPreview() {
+    $('reportPreviewText').textContent = buildWeeklyReport();
+    openDialog($('reportPreviewDialog'), $('reportPreviewText'));
+  }
+  $('previewReportBtn').onclick = openReportPreview;
+  $('copyReportBtn').onclick = () => copyWeeklyReport($('copyReportBtn'));
+  $('downloadReportBtn').onclick = downloadWeeklyReport;
+  $('reportPreviewClose').onclick = () => $('reportPreviewDialog').close();
+  $('reportPreviewCopy').onclick = () => copyWeeklyReport($('reportPreviewCopy'));
+  $('reportPreviewDownload').onclick = () => {
+    downloadWeeklyReport();
+    $('reportPreviewDialog').close();
   };
 
   // 设置保存
