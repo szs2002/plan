@@ -1137,6 +1137,15 @@
   #manualPomoMin{width:74px}
   #manualPomoSubject{flex:1 1 90px}
   .pomo-done{color:var(--success);font-weight:700}
+  .pomo-dev{font-style:normal;font-size:9.5px;font-weight:700;margin-left:4px;padding:1px 4px;border-radius:5px;background:var(--chip);color:var(--muted);white-space:nowrap}
+  .pomo-dev.ok{background:rgba(18,183,106,.13);color:var(--success)}
+  .pomo-dev.under{background:rgba(239,68,68,.12);color:var(--danger)}
+  .pomo-dev.over{background:rgba(var(--brand-rgb),.13);color:var(--brand)}
+  .pomo-acc-summary{margin:0 0 9px;font-size:12px;line-height:1.65}
+  .pomo-acc-list{display:flex;flex-direction:column;gap:6px}
+  .pomo-acc-row{display:flex;align-items:center;gap:9px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--card-soft);font-size:12px}
+  .pomo-acc-row .pa-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+  .pomo-acc-row .pa-meta{color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
   @media (max-width:760px){
     .manual-pomo{flex-direction:column}
     #manualPomoMin{width:100%}
@@ -1533,7 +1542,7 @@
         <form class="add-task" id="addTaskForm" autocomplete="off">
           <div class="quick-label"><label for="taskTitle">快速添加</label><span>每行一条，回车添加，Shift + 回车换行</span></div>
           <textarea id="taskTitle" rows="2" maxlength="4000" placeholder="明天 背单词30个 #英语 !高 @45分&#10;也支持：下周三 数学错题 45分钟"></textarea>
-          <div class="quick-preview" id="quickPreview">可识别日期、#科目、!高/中/低、@分钟、每天/每周/每月</div>
+          <div class="quick-preview" id="quickPreview">可识别日期、#科目、!高/中/低、@分钟、3番茄、每天/每周/每月</div>
           <details class="quick-defaults">
             <summary>设置默认科目、优先级和时长</summary>
             <div class="add-row">
@@ -1989,6 +1998,8 @@
         <div class="chart-axis"><span>单位：分钟</span><span class="ca-max" id="hourChartScale">近 30 天</span></div>
         <div class="hour-chart" id="hourChart"></div>
         <p class="muted small hour-insight" id="hourInsight"></p>
+        <h3 class="sub-title">番茄预估达成 <span class="muted small" style="font-weight:400">本周 · 偏差前三</span></h3>
+        <div id="pomoAccuracy"></div>
       </section>
 
       <section class="card achievement-card app-view" data-view-panel="review" hidden>
@@ -2223,6 +2234,10 @@
         <label for="editTaskDate">日期</label>
         <input id="editTaskDate" type="date">
       </div>
+    </div>
+    <div class="field">
+      <label for="editTaskEstPomos">预估番茄数（选填）</label>
+      <input id="editTaskEstPomos" type="number" min="1" max="24" step="1" placeholder="未设置时按预计时长换算">
     </div>
     <div class="field">
       <label for="editTaskRepeat">重复</label>
@@ -2582,6 +2597,9 @@
       priority,
       starred: !!task.starred,
       estMin: Math.max(5, Math.min(240, Number(task.estMin) || 25)),
+      // 预估番茄数为选填；旧任务没有该字段时为 null，按未设置处理
+      estPomos: Number.isFinite(Number(task.estPomos)) && Number(task.estPomos) > 0
+        ? Math.max(1, Math.min(24, Math.round(Number(task.estPomos)))) : null,
       done: !!task.done,
       doneAt: task.done ? (Number(task.doneAt) || null) : null,
       pomodoros: Math.max(0, Number(task.pomodoros) || 0),
@@ -2986,6 +3004,7 @@
       subject: task.subject,
       priority: task.priority,
       estMin: task.estMin,
+      estPomos: task.estPomos || null,
       done: false,
       pomodoros: 0,
       kptId: null,
@@ -3710,6 +3729,14 @@
       subjectLabel = picked.label;
       ignoredSubjects.push(...subjectTags.slice(0, -1).map((t) => t.label));
     }
+    match = text.match(/(\d{1,2})\s*个?番茄(?!钟)/);
+    let estPomos = null;
+    if (match) {
+      const value = Number(match[1]);
+      if (!Number.isInteger(value) || value < 1 || value > 24) return { error: '预估番茄数须为 1–24 的整数' };
+      estPomos = value;
+      text = text.replace(match[0], ' ');
+    }
     const title = text.replace(/\s+/g, ' ').trim();
     if (!title) return { error: '缺少任务标题' };
     if (!Number.isInteger(estMin) || estMin < 5 || estMin > 240) return { error: '预计时长须为 5–240 分钟的整数' };
@@ -3721,7 +3748,7 @@
     if (ignoredDateList.length) warnings.push(`日期：采用 ${dateLabel || dateKey}，已忽略 ${ignoredDateList.join('、')}`);
     if (ignoredMinList.length) warnings.push(`时长：采用 ${estLabel || `${estMin} 分钟`}，已忽略 ${ignoredMinList.join('、')}`);
     if (ignoredSubjectList.length) warnings.push(`科目：采用 ${subjectLabel || subject}，已忽略 ${ignoredSubjectList.join('、')}`);
-    return { task: { dateKey, title: title.slice(0, 120), subject, priority, estMin, repeat }, warnings };
+    return { task: { dateKey, title: title.slice(0, 120), subject, priority, estMin, estPomos, repeat }, warnings };
   }
   function parseQuickLines(value) {
     const lines = String(value || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
@@ -3750,7 +3777,7 @@
     box.className = 'quick-preview';
     box.textContent = '';
     if (!value.trim()) {
-      box.textContent = `默认添加到 ${selectedKey} · 可识别日期、#科目、!优先级、@分钟、每天/每周/每月`;
+      box.textContent = `默认添加到 ${selectedKey} · 可识别日期、#科目、!优先级、@分钟、3番茄、每天/每周/每月`;
       return;
     }
     const result = parseQuickLines(value);
@@ -3763,7 +3790,7 @@
     let main;
     if (result.tasks.length === 1) {
       const t = result.tasks[0];
-      main = `${t.dateKey} · ${t.subject} · ${PRIORITY_LABELS[t.priority]}优先级 · ${t.estMin}分钟${t.repeat !== 'none' ? ' · ' + REPEAT_LABELS[t.repeat] + '重复' : ''} · ${t.title}`;
+      main = `${t.dateKey} · ${t.subject} · ${PRIORITY_LABELS[t.priority]}优先级 · ${t.estMin}分钟${t.estPomos ? ` · 预估 ${t.estPomos} 番茄` : ''}${t.repeat !== 'none' ? ' · ' + REPEAT_LABELS[t.repeat] + '重复' : ''} · ${t.title}`;
     } else {
       main = `可一次添加 ${result.tasks.length} 条任务，共 ${result.tasks.reduce((sum, t) => sum + t.estMin, 0)} 分钟`;
     }
@@ -3888,8 +3915,12 @@
       const color = subjectColor(t.subject);
       const subtasks = t.subtasks || [];
       const subDone = subtasks.filter((s) => s.done).length;
-      const estPomos = Math.max(1, Math.ceil((Number(t.estMin) || 25) / (Number(state.settings.focusMin) || 25)));
+      const estPomosAuto = Math.max(1, Math.ceil((Number(t.estMin) || 25) / (Number(state.settings.focusMin) || 25)));
+      const estP = Number(t.estPomos) || 0;
+      const pomoTarget = estP || estPomosAuto;
       const pomoDone = Number(t.pomodoros) || 0;
+      const pomoDev = estP ? pomoDone - estP : 0;
+      const pomoDevText = estP ? (pomoDev === 0 ? '达成' : pomoDev > 0 ? `超 ${pomoDev}` : `差 ${-pomoDev}`) : '';
       const ref = `${dayKey}|${t.id}`;
       const day = parseKey(dayKey);
       return `<li class="task${t.done ? ' done' : ''}${t.starred ? ' starred' : ''}" data-id="${esc(t.id)}" data-day="${dayKey}">
@@ -3906,7 +3937,7 @@
             <button type="button" class="task-star${t.starred ? ' active' : ''}" data-star title="标记为今日重点" aria-pressed="${!!t.starred}">★</button>
             <button type="button" class="prio prio-btn prio-${t.priority || 'medium'}" data-prio title="点击切换优先级">${PRIORITY_LABELS[t.priority] || '中'}</button>
             <span>⏱ ${Number(t.estMin) || 25} 分钟</span>
-            ${pomoDone ? `<span class="${pomoDone >= estPomos ? 'pomo-done' : ''}">🍅 ${pomoDone}/${estPomos}</span>` : `<span class="muted">🍅 0/${estPomos}</span>`}
+            ${pomoDone || estP ? `<span class="${pomoDone && (!estP || pomoDone >= estP) ? 'pomo-done' : (pomoDone ? '' : 'muted')}"${estP ? ` title="预估 ${estP} 个番茄，实际完成 ${pomoDone} 个"` : ''}>🍅 ${pomoDone}/${pomoTarget}${estP ? `<i class="pomo-dev ${pomoDev === 0 ? 'ok' : pomoDev > 0 ? 'over' : 'under'}">${pomoDevText}</i>` : ''}</span>` : `<span class="muted">🍅 0/${pomoTarget}</span>`}
             ${t.repeat && t.repeat !== 'none' ? `<span class="repeat-badge"${t.repeatId ? ` title="重复系列，共 ${repeatCounts[t.repeatId] || 1} 次"` : ''}>🔁 ${REPEAT_LABELS[t.repeat] || '重复'}${t.repeatId && repeatCounts[t.repeatId] > 1 ? ` · ${repeatCounts[t.repeatId]} 次` : ''}</span>` : ''}
             ${t.done && t.doneAt ? `<span class="task-done-time">完成于 ${formatClock(t.doneAt)}</span>` : ''}
           </div>
@@ -4663,6 +4694,39 @@
     } else {
       $('hourInsight').textContent = '近 30 天还没有专注记录，开始第一个番茄后这里会显示你的高效时段';
     }
+    renderPomoAccuracy();
+  }
+  // 番茄预估 vs 实际：只统计设置了预估番茄数的任务，旧任务按未设置排除
+  function renderPomoAccuracy() {
+    const box = $('pomoAccuracy');
+    if (!box) return;
+    const range = weekRange(new Date());
+    const rows = [];
+    Object.keys(state.tasks).sort().forEach((dayKey) => {
+      if (dayKey < range.start || dayKey > range.end) return;
+      (state.tasks[dayKey] || []).forEach((t) => {
+        const est = Number(t.estPomos) || 0;
+        if (!est) return;
+        const act = Number(t.pomodoros) || 0;
+        rows.push({ title: t.title, est, act, dev: act - est });
+      });
+    });
+    if (!rows.length) {
+      box.innerHTML = '<div class="empty-state compact"><span class="es-icon" aria-hidden="true">🍅</span><p class="es-text">本周还没有设置预估番茄数</p><p class="es-sub">编辑任务时填写「预估番茄数」，这里会对比预估与实际的偏差</p></div>';
+      return;
+    }
+    const totalEst = rows.reduce((n, r) => n + r.est, 0);
+    const totalAct = rows.reduce((n, r) => n + r.act, 0);
+    const onTarget = rows.filter((r) => r.act >= r.est).length;
+    const rate = Math.round((onTarget / rows.length) * 100);
+    const gap = totalAct - totalEst;
+    const top = rows.slice().sort((a, b) => Math.abs(b.dev) - Math.abs(a.dev) || b.dev - a.dev).slice(0, 3);
+    box.innerHTML = `<p class="pomo-acc-summary">本周 ${rows.length} 个任务设了预估：<b>${onTarget} 个达成（${rate}%）</b> · 预估 ${totalEst} 个番茄 / 实际 ${totalAct} 个${gap === 0 ? '' : gap > 0 ? `（多 ${gap} 个）` : `（少 ${-gap} 个）`}</p>
+      <div class="pomo-acc-list">${top.map((r) => `<div class="pomo-acc-row">
+        <span class="pa-title" title="${esc(r.title)}">${esc(r.title)}</span>
+        <span class="pa-meta">预估 ${r.est} · 实际 ${r.act}</span>
+        <i class="pomo-dev ${r.dev === 0 ? 'ok' : r.dev > 0 ? 'over' : 'under'}">${r.dev === 0 ? '达成' : r.dev > 0 ? `超 ${r.dev}` : `差 ${-r.dev}`}</i>
+      </div>`).join('')}</div>`;
   }
 
   /* ============ 成就徽章 ============ */
@@ -5913,6 +5977,7 @@
     fillSubjectOptions($('editTaskSubject'), task.subject || '其他');
     $('editTaskPriority').value = task.priority || 'medium';
     $('editTaskEstimate').value = Number(task.estMin) || 25;
+    $('editTaskEstPomos').value = task.estPomos || '';
     $('editTaskDate').value = dayKey;
     $('editTaskRepeat').value = task.repeat || 'none';
     $('editTaskNotes').value = task.notes || '';
@@ -6841,6 +6906,8 @@
       subject: $('editTaskSubject').value,
       priority: $('editTaskPriority').value,
       estMin: Math.max(5, Math.min(240, Number($('editTaskEstimate').value) || 25)),
+      estPomos: Number.isFinite(Number($('editTaskEstPomos').value)) && Number($('editTaskEstPomos').value) > 0
+        ? Math.max(1, Math.min(24, Math.round(Number($('editTaskEstPomos').value)))) : null,
       repeat: ['daily', 'weekly', 'monthly'].includes($('editTaskRepeat').value) ? $('editTaskRepeat').value : 'none',
       notes: $('editTaskNotes').value.slice(0, 2000)
     };
