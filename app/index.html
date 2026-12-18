@@ -195,6 +195,17 @@
   }
   .del:hover{color:var(--danger)}
   .empty{font-size:12.5px;color:var(--muted);text-align:center;padding:18px 0 8px;margin:0}
+  /* ---------- 统一空状态 ---------- */
+  .empty-state{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;padding:22px 14px;background:var(--card-soft);border:1px dashed var(--line);border-radius:14px}
+  .empty-state[hidden]{display:none}
+  .empty-state .es-icon{font-size:22px;line-height:1.1}
+  .empty-state .es-text{margin:0;font-size:13px;font-weight:600;color:var(--text)}
+  .empty-state .es-sub{margin:0;font-size:11.5px;line-height:1.55;color:var(--muted);max-width:34em}
+  .empty-state .es-action{margin-top:8px}
+  .empty-state.compact{padding:12px 10px;gap:3px;background:transparent;border:0}
+  .empty-state.compact .es-icon{font-size:17px}
+  .empty-state.compact .es-text{font-size:12px}
+  .empty-state.compact .es-sub{font-size:11px}
 
   /* ---------- knowledge ---------- */
   .add-know{display:flex;flex-direction:column;gap:9px;margin-bottom:12px}
@@ -525,8 +536,7 @@
   .stat b{font-size:18px;font-weight:800;letter-spacing:-.4px;font-variant-numeric:tabular-nums}
   .stat span{font-size:11px;color:var(--muted)}
   .bar-chart{display:flex;align-items:flex-end;gap:7px;height:132px;padding-top:16px}
-  .chart-empty{width:100%;height:100%;display:flex;align-items:center;justify-content:center;text-align:center;font-size:12px;color:var(--muted);line-height:1.6}
-  .bar-col{flex:1;display:flex;flex-direction:column;align-items:center;height:100%;min-width:0}
+  .chart-empty{width:100%;height:100%;display:flex;align-items:center;justify-content:center;text-align:center;font-size:12px;color:var(--muted);line-height:1.6}  .bar-col{flex:1;display:flex;flex-direction:column;align-items:center;height:100%;min-width:0}
   .bar-val{font-size:10px;color:var(--muted);height:14px;font-variant-numeric:tabular-nums}
   .bar-wrap{flex:1;width:100%;display:flex;align-items:flex-end;justify-content:center}
   .bar{width:62%;max-width:26px;border-radius:6px 6px 3px 3px;background:linear-gradient(180deg,rgba(var(--brand-rgb),.55),rgba(var(--brand-rgb),.85));transition:height .35s ease}
@@ -846,7 +856,6 @@
   .flash-actions{display:flex;gap:8px;flex-wrap:wrap}
   .flash-actions .btn{flex:1;min-width:88px}
   .flash-meta{font-size:10.5px;color:var(--muted);border-top:1px dashed var(--line);padding-top:9px}
-  .flash-empty{padding:24px 12px;text-align:center;font-size:14px;font-weight:600;color:var(--text);background:var(--card-soft);border:1px dashed var(--line);border-radius:14px;line-height:1.9}
   .know-due{color:var(--brand);font-weight:700}
   .repeat-badge{color:var(--brand);font-weight:600}
 
@@ -1433,7 +1442,12 @@
         </div>
         <ul class="task-list" id="taskList"></ul>
         <button type="button" class="task-clear-done" id="clearDoneBtn" hidden>清除已完成</button>
-        <p class="empty" id="taskEmpty">这一天还没有任务，添加一个吧</p>
+        <div class="empty-state" id="taskEmpty">
+          <span class="es-icon" aria-hidden="true">🗒️</span>
+          <p class="es-text">这一天还没有任务</p>
+          <p class="es-sub">试试示例：明天 背单词 #英语 @30</p>
+          <button type="button" class="btn primary small es-action" data-empty-action="taskTitle" data-empty-fill="明天 背单词 #英语 @30">填入示例</button>
+        </div>
       </section>
 
       </div>
@@ -1483,7 +1497,12 @@
           <span class="remind-hint" id="habitRemindHint">页面打开时到点提醒未打卡的习惯</span>
         </div>
         <div class="habit-list" id="habitList"></div>
-        <p class="empty" id="habitEmpty">添加一个想长期坚持的小习惯</p>
+        <div class="empty-state" id="habitEmpty">
+          <span class="es-icon" aria-hidden="true">🌱</span>
+          <p class="es-text">还没有习惯</p>
+          <p class="es-sub">先从每天 10 分钟的小事开始，更容易坚持</p>
+          <button type="button" class="btn primary small es-action" data-empty-action="habitTitle">添加第一个习惯</button>
+        </div>
         </div>
       </details>
       </div>
@@ -1538,7 +1557,12 @@
           <button type="button" class="chip" data-kfilter="其他">其他</button>
         </div>
         <ul class="know-list" id="knowList"></ul>
-        <p class="empty" id="knowEmpty">还没有知识点，先添加章节或知识点吧</p>
+        <div class="empty-state" id="knowEmpty">
+          <span class="es-icon" aria-hidden="true">📚</span>
+          <p class="es-text">知识库还是空的</p>
+          <p class="es-sub">记下章节名或易错考点，复习队列会自动排期</p>
+          <button type="button" class="btn primary small es-action" data-empty-action="knowInput">添加第一条</button>
+        </div>
       </section>
 
       <section class="card mistake-card app-view" data-view-panel="knowledge" hidden>
@@ -1563,7 +1587,12 @@
           <span class="muted small" id="mistakeReviewHint">按记录顺序复习，答对后可标记掌握</span>
         </div>
         <ul class="mistake-list" id="mistakeList"></ul>
-        <p class="empty" id="mistakeEmpty">还没有错题，做错的题随手记下来，考前重点回看</p>
+        <div class="empty-state" id="mistakeEmpty">
+          <span class="es-icon" aria-hidden="true">📝</span>
+          <p class="es-text">还没有错题</p>
+          <p class="es-sub">做错的题随手记下，考前重点回看</p>
+          <button type="button" class="btn primary small es-action" data-empty-action="mistakeQuestion">添加第一道错题</button>
+        </div>
       </section>
     </div>
 
@@ -3482,7 +3511,17 @@
     if (taskFilters.sort === 'created') filtered.sort((a, b) => b.task.createdAt - a.task.createdAt);
     if (taskFilters.sort === 'manual') filtered.sort((a, b) => Number(!!b.task.starred) - Number(!!a.task.starred));
     $('taskEmpty').hidden = filtered.length > 0;
-    $('taskEmpty').textContent = entries.length ? '没有符合当前筛选条件的任务' : (taskScope === 'day' ? '这一天还没有任务，添加一个吧' : '当前范围内还没有任务');
+    const noTaskAtAll = !entries.length;
+    const taskEmptyText = $('taskEmpty').querySelector('.es-text');
+    const taskEmptySub = $('taskEmpty').querySelector('.es-sub');
+    const taskEmptyAction = $('taskEmpty').querySelector('.es-action');
+    if (taskEmptyText) {
+      taskEmptyText.textContent = noTaskAtAll
+        ? (taskScope === 'day' ? '这一天还没有任务' : '当前范围内还没有任务')
+        : '没有符合当前筛选条件的任务';
+    }
+    if (taskEmptySub) taskEmptySub.hidden = !noTaskAtAll;
+    if (taskEmptyAction) taskEmptyAction.hidden = !noTaskAtAll;
     $('taskList').innerHTML = filtered.map(({ task: t, dayKey }) => {
       const color = subjectColor(t.subject);
       const subtasks = t.subtasks || [];
@@ -3576,7 +3615,7 @@
     const queueEl = $('reviewQueueList');
     if (!due.length) {
       if (queueEl) queueEl.innerHTML = '<li class="rq-empty muted small">今日队列已清空</li>';
-      $('flashcardBox').innerHTML = '<div class="flash-empty">🎉 今日复习已完成<br><span class="muted small">新知识点会自动进入复习队列</span></div>';
+      $('flashcardBox').innerHTML = '<div class="empty-state compact"><span class="es-icon" aria-hidden="true">🎉</span><p class="es-text">今日复习已完成</p><p class="es-sub">新知识点会自动进入复习队列</p></div>';
       flashId = null;
       flashRevealed = false;
       return;
@@ -3740,7 +3779,8 @@
     const list = all.filter((k) => knowFilter === 'all' || k.subject === knowFilter);
 
     $('knowEmpty').hidden = list.length > 0;
-    $('knowEmpty').textContent = all.length ? '这个科目下还没有知识点' : '还没有知识点，先添加章节或知识点吧';
+    const knowEmptyText = $('knowEmpty').querySelector('.es-text');
+    if (knowEmptyText) knowEmptyText.textContent = all.length ? '这个科目下还没有知识点' : '知识库还是空的';
     $('knowList').innerHTML = list.map((k) => {
       const color = subjectColor(k.subject);
       const todayAdded = inToday.has(k.id);
@@ -4149,7 +4189,7 @@
     const vals = days.map((d) => dayMinutes(toKey(d)));
     const max = Math.max(25, ...vals);
     $('weekChart').innerHTML = vals.every((v) => v === 0)
-      ? '<div class="chart-empty">还没有专注记录<br>完成一个番茄钟后这里会显示趋势</div>'
+      ? '<div class="chart-empty"><div class="empty-state compact"><span class="es-icon" aria-hidden="true">📈</span><p class="es-text">还没有专注记录</p><p class="es-sub">完成一个番茄钟后这里会显示趋势</p></div></div>'
       : days.map((d, i) => {
       const v = vals[i];
       const h = Math.round((v / max) * 100);
@@ -4403,7 +4443,7 @@
     setComparison('reportHabitsCompare', current.habitRate, previous.habitRate);
     const weeks = Array.from({ length: 4 }, (_, i) => getWeekStats(toKey(addDays(weekStart(weekKey), (i - 3) * 7))));
     const max = Math.max(25, ...weeks.map((w) => w.focus));
-    $('weekTrend').innerHTML = weeks.every((w) => !w.focus) ? '<div class="chart-empty">完成番茄钟后，这里会显示近 4 周趋势</div>' : weeks.map((w, i) => {
+    $('weekTrend').innerHTML = weeks.every((w) => !w.focus) ? '<div class="chart-empty"><div class="empty-state compact"><span class="es-icon" aria-hidden="true">📊</span><p class="es-text">还没有周趋势</p><p class="es-sub">完成番茄钟后，这里会显示近 4 周趋势</p></div></div>' : weeks.map((w, i) => {
       const d = parseKey(w.start);
       const height = Math.round((w.focus / max) * 100);
       return `<div class="bar-col${i === 3 ? ' today' : ''}" title="${w.start} — ${w.end} · ${w.focus} 分钟"><span class="bar-val">${w.focus || ''}</span><div class="bar-wrap"><div class="bar" style="height:${w.focus ? Math.max(6, height) : 2}%"></div></div><span class="bar-label">${d.getMonth() + 1}/${d.getDate()}</span></div>`;
@@ -7005,6 +7045,21 @@
   restoreLocalMusic();
   renderRemoteStatus(false);
   setTimeout(() => checkRemote(false), 900);
+
+  /* ============ 空状态引导动作 ============ */
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-empty-action]');
+    if (!btn) return;
+    const target = $(btn.dataset.emptyAction);
+    if (!target) return;
+    const fill = btn.dataset.emptyFill;
+    if (fill && !target.value) {
+      target.value = fill;
+      target.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  });
 
   /* ============ 计划页折叠卡（状态仅本次会话保持） ============ */
   const foldCards = ['weekGoalsCard', 'habitsCard'];
