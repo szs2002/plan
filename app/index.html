@@ -1156,6 +1156,23 @@
   .back-top{position:fixed;right:20px;bottom:24px;z-index:110;width:40px;height:40px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--text);font-size:17px;cursor:pointer;box-shadow:var(--shadow);display:grid;place-items:center}
   .back-top[hidden]{display:none}
   .back-top:hover{background:var(--card-soft)}
+  /* ---------- 离线 / 版本更新提示 ---------- */
+  .app-banners{position:fixed;left:50%;transform:translateX(-50%);bottom:20px;z-index:130;display:flex;flex-direction:column;gap:8px;width:min(560px,calc(100vw - 24px));pointer-events:none}
+  .app-banners > *{pointer-events:auto}
+  .net-banner,.update-banner{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;border:1px solid var(--line);background:var(--card);box-shadow:0 16px 40px rgba(20,32,70,.18)}
+  .net-banner[hidden],.update-banner[hidden]{display:none}
+  .net-banner{border-color:rgba(245,158,11,.55);background:#fdf6e7}
+  html[data-theme="dark"] .net-banner{background:#2a2313}
+  .nb-icon{font-size:15px}
+  .nb-text{flex:1;min-width:0;font-size:12px;line-height:1.45}
+  .nb-btn,.ub-btn{appearance:none;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit;font-size:12px;font-weight:600;min-height:44px;padding:0 12px;border-radius:10px;cursor:pointer;white-space:nowrap}
+  .nb-btn:hover,.ub-btn:hover{background:var(--card-soft)}
+  .update-banner{flex-wrap:wrap}
+  .ub-main{flex:1;min-width:150px;display:flex;flex-direction:column;gap:2px;font-size:12.5px;line-height:1.4}
+  .ub-sub{font-size:10.5px;color:var(--muted)}
+  .ub-btn.primary{background:linear-gradient(135deg,var(--brand),var(--brand2));border-color:transparent;color:#fff}
+  .ub-btn.primary:disabled{opacity:.6;cursor:not-allowed}
+  @media (max-width:760px){.app-banners{bottom:calc(80px + env(safe-area-inset-bottom))}}
   @media (max-width:760px){
     .task-head-side{flex-wrap:wrap}
     .back-top{bottom:86px;right:14px}
@@ -2069,6 +2086,21 @@
 </div>
 
 <button type="button" class="back-top" id="backTopBtn" hidden aria-label="回到顶部">↑</button>
+<div class="app-banners" id="appBanners">
+  <div class="net-banner" id="netBanner" role="status" hidden>
+    <span class="nb-icon" aria-hidden="true">⚡</span>
+    <span class="nb-text">当前处于离线状态，数据已保存在本机</span>
+    <button type="button" class="nb-btn" id="netRetry">重试</button>
+  </div>
+  <div class="update-banner" id="updateBanner" role="status" hidden>
+    <span class="ub-main">
+      <b>发现新版本</b>
+      <span class="ub-sub" id="updateHint">更新后即可使用最新修复</span>
+    </span>
+    <button type="button" class="ub-btn ghost" id="updateLater">稍后</button>
+    <button type="button" class="ub-btn primary" id="updateNow">立即更新</button>
+  </div>
+</div>
 <div class="welcome-pop" id="welcomePop" hidden>
   <div class="welcome-panel" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle">
     <header class="welcome-head">
@@ -6930,12 +6962,6 @@
   renderRemoteStatus(false);
   setTimeout(() => checkRemote(false), 900);
 
-  if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
-    });
-  }
-
   /* ============ PWA 安装入口 ============ */
   let deferredInstallPrompt = null;
   function isStandaloneApp() {
@@ -6979,6 +7005,97 @@
     });
   }
   renderInstallEntry();
+
+  /* ============ 离线兜底与版本更新 ============ */
+  let swReg = null;
+  let updateReady = false;
+
+  function renderNetBanner() {
+    const banner = $('netBanner');
+    if (banner) banner.hidden = navigator.onLine !== false;
+  }
+  function showUpdateBanner(reg) {
+    if (!reg || !reg.waiting) return;
+    swReg = reg;
+    updateReady = true;
+    const hint = $('updateHint');
+    if (hint) {
+      hint.textContent = timer.running
+        ? '番茄钟进行中，完成后可更新（不会自动刷新）'
+        : '新版本已下载，确认后刷新生效';
+    }
+    const banner = $('updateBanner');
+    if (banner) banner.hidden = false;
+  }
+  function hideUpdateBanner() {
+    const banner = $('updateBanner');
+    if (banner) banner.hidden = true;
+  }
+  function applyUpdate() {
+    if (timer.running) {
+      toast('番茄钟进行中，先完成这一轮再更新');
+      return;
+    }
+    const waiting = swReg && swReg.waiting;
+    if (!waiting) {
+      location.reload();
+      return;
+    }
+    toast('正在更新，马上刷新页面');
+    try { waiting.postMessage({ type: 'SKIP_WAITING' }); } catch (err) {}
+    // 等新版本真正接管后再刷新，避免刷新后仍是旧页面、横幅反复出现
+    let ticks = 0;
+    const poll = setInterval(() => {
+      ticks += 1;
+      if (!swReg.waiting || ticks >= 14) {
+        clearInterval(poll);
+        location.reload();
+      }
+    }, 150);
+  }
+  if ($('updateNow')) $('updateNow').addEventListener('click', applyUpdate);
+  if ($('updateLater')) $('updateLater').addEventListener('click', hideUpdateBanner);
+  if ($('netRetry')) {
+    $('netRetry').addEventListener('click', () => {
+      if (navigator.onLine === false) {
+        toast('仍然离线，请检查网络连接');
+        return;
+      }
+      location.reload();
+    });
+  }
+  window.addEventListener('offline', () => {
+    renderNetBanner();
+    toast('已进入离线模式，数据仍保存在本机');
+  });
+  window.addEventListener('online', () => {
+    renderNetBanner();
+    toast('网络已恢复');
+  });
+  renderNetBanner();
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+        swReg = reg;
+        if (reg.waiting && navigator.serviceWorker.controller) showUpdateBanner(reg);
+        reg.addEventListener('updatefound', () => {
+          const next = reg.installing;
+          if (!next) return;
+          next.addEventListener('statechange', () => {
+            if (next.state === 'installed' && navigator.serviceWorker.controller) showUpdateBanner(reg);
+          });
+        });
+        const checkUpdate = () => {
+          reg.update().catch(() => {});
+        };
+        setInterval(checkUpdate, 60 * 60 * 1000);
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden && updateReady === false) checkUpdate();
+        });
+      }).catch(() => {});
+    });
+  }
 })();
 </script>
 </body>
