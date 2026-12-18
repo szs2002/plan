@@ -2396,8 +2396,9 @@
   const subjectColor = (name) => SUBJECT_COLORS[name] || '#64748b';
 
   /* ============ 状态 ============ */
+  const THEME_MODES = ['light', 'dark', 'system'];
+  const THEME_LABELS = { light: '浅色', dark: '深色', system: '跟随系统' };
   function defaultSettings() {
-    const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
     return {
       planName: '学习自律计划',
       examName: '',
@@ -2421,13 +2422,12 @@
       reviewRemindOn: false,
       reviewRemindTime: '21:30',
       reviewRemindLog: '',
-      theme: prefersDark ? 'dark' : 'light'
+      theme: 'system'
     };
   }
   function defaultState() {
     return {
-      settings: defaultSettings(),
-      tasks: {},
+      settings: defaultSettings(),      tasks: {},
       moods: {},
       pomos: [],
       reviews: {},
@@ -2555,6 +2555,8 @@
     s.reviewRemindTime = validTime(s.reviewRemindTime, '21:30');
     s.habitRemindLog = isDateKey(s.habitRemindLog) ? s.habitRemindLog : '';
     s.reviewRemindLog = isDateKey(s.reviewRemindLog) ? s.reviewRemindLog : '';
+    // 主题三态：旧数据只有 light/dark，保持原样；缺失或非法值回落为跟随系统
+    s.theme = THEME_MODES.includes(s.theme) ? s.theme : 'system';
     if (s.planName === '专升本自律计划') s.planName = '学习自律计划';
     const tasks = {};
     if (isObj(data.tasks)) {
@@ -2924,9 +2926,24 @@
   }
 
   /* ============ 主题提示音通知 ============ */
-  function applyTheme(theme) {
-    document.documentElement.dataset.theme = theme === 'dark' ? 'dark' : 'light';
-    $('themeBtn').textContent = theme === 'dark' ? '☀️' : '🌙';
+  function systemPrefersDark() {
+    return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  }
+  function resolvedTheme(pref) {
+    if (pref === 'dark') return 'dark';
+    if (pref === 'light') return 'light';
+    return systemPrefersDark() ? 'dark' : 'light';
+  }
+  function applyTheme(pref) {
+    const mode = THEME_MODES.includes(pref) ? pref : 'system';
+    const resolved = resolvedTheme(mode);
+    document.documentElement.dataset.theme = resolved;
+    const btn = $('themeBtn');
+    btn.textContent = mode === 'system' ? '🖥️' : (resolved === 'dark' ? '🌙' : '☀️');
+    const current = mode === 'system' ? `跟随系统（当前${resolved === 'dark' ? '深色' : '浅色'}）` : THEME_LABELS[mode];
+    const next = THEME_LABELS[THEME_MODES[(THEME_MODES.indexOf(mode) + 1) % THEME_MODES.length]];
+    btn.title = `主题：${current}，点击切换为${next}`;
+    btn.setAttribute('aria-label', btn.title);
   }
   let toastTimer = null;
   let toastActionHandler = null;
@@ -5666,10 +5683,24 @@
     if (btn) switchView(btn.dataset.view);
   });
   $('themeBtn').onclick = () => {
-    state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
+    const cur = THEME_MODES.includes(state.settings.theme) ? state.settings.theme : 'system';
+    state.settings.theme = THEME_MODES[(THEME_MODES.indexOf(cur) + 1) % THEME_MODES.length];
     applyTheme(state.settings.theme);
     saveState();
+    const mode = state.settings.theme;
+    toast(mode === 'system'
+      ? `主题：跟随系统（当前${systemPrefersDark() ? '深色' : '浅色'}）`
+      : `主题：${THEME_LABELS[mode]}`);
   };
+  // 跟随系统时，系统深浅色变化立即生效（不写库，仅重解析）
+  if (window.matchMedia) {
+    const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const onSystemThemeChange = () => {
+      if (state.settings.theme === 'system') applyTheme('system');
+    };
+    if (darkQuery.addEventListener) darkQuery.addEventListener('change', onSystemThemeChange);
+    else if (darkQuery.addListener) darkQuery.addListener(onSystemThemeChange);
+  }
   $('settingsBtn').onclick = openSettings;
   $('cancelSettings').onclick = () => $('settingsDialog').close();
 
