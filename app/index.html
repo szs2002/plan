@@ -637,6 +637,16 @@
   .scope-hint{margin:8px 0 0;line-height:1.55}
   .repeat-del-desc{margin:0 0 6px;line-height:1.6}
   #reportPreviewDialog{width:min(94vw,600px)}
+  #importPreviewDialog{width:min(94vw,540px)}
+  .import-file{margin:-6px 0 10px;font-size:11.5px;color:var(--muted);line-height:1.6;word-break:break-all}
+  .import-summary{border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .import-row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,.7fr) minmax(0,.9fr);gap:8px;align-items:baseline;padding:8px 12px;font-size:12px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+  .import-row:first-child{border-top:0;background:var(--card-soft);font-size:11px;font-weight:600;color:var(--muted)}
+  .import-row .ir-val{text-align:right;color:var(--muted)}
+  .import-row .ir-next{text-align:right;font-weight:600}
+  .import-row .ir-next.up{color:var(--success)}
+  .import-row .ir-next.down{color:var(--danger)}
+  .import-range{margin:9px 0 0;line-height:1.6}
   .report-preview{
     margin:0 0 4px;padding:12px;border:1px solid var(--line);border-radius:12px;
     background:var(--card-soft);color:var(--text);
@@ -2290,6 +2300,20 @@
       <button type="button" class="btn ghost" id="repeatDelCancel">取消</button>
       <button type="button" class="btn ghost" id="repeatDelOne">仅删除本次</button>
       <button type="button" class="btn danger" id="repeatDelAll">删除整个系列</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="importPreviewDialog" aria-labelledby="importPreviewTitle" aria-describedby="importPreviewHint">
+  <div class="settings-form">
+    <h2 id="importPreviewTitle">导入前预览</h2>
+    <p class="muted small" id="importPreviewHint">确认后将覆盖当前全部数据，覆盖前会自动备份一份。</p>
+    <p class="import-file" id="importFileMeta"></p>
+    <div class="import-summary" id="importSummary"></div>
+    <p class="muted small import-range" id="importRange"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn ghost" id="importCancel">取消</button>
+      <button type="button" class="btn primary" id="importConfirm">确认导入</button>
     </div>
   </div>
 </dialog>
@@ -7865,6 +7889,56 @@
     toast('番茄记录已导出为 CSV');
   };
   $('importBtn').onclick = () => $('importFile').click();
+  // 导入前预览：先解析并归一化，确认后才写入；取消或失败都不改动现有数据
+  let pendingImport = null;
+  function importStatsOf(data) {
+    const rawTasks = isObj(data.tasks) ? data.tasks : {};
+    const spanDates = [];
+    let tasks = 0;
+    let days = 0;
+    Object.keys(rawTasks).filter(isDateKey).forEach((key) => {
+      const list = Array.isArray(rawTasks[key]) ? rawTasks[key].filter(isObj) : [];
+      tasks += list.length;
+      if (list.length) { days++; spanDates.push(key); }
+    });
+    const pomos = Array.isArray(data.pomos) ? data.pomos.filter(isObj) : [];
+    pomos.forEach((p) => { if (isDateKey(p.date)) spanDates.push(p.date); });
+    const weeks = isObj(data.weeks) ? Object.keys(data.weeks).filter(isDateKey) : [];
+    spanDates.sort();
+    return {
+      tasks,
+      days,
+      weeks: weeks.length,
+      knowledge: Array.isArray(data.knowledge) ? data.knowledge.filter((k) => isObj(k) && String(k.title || '').trim()).length : 0,
+      mistakes: Array.isArray(data.mistakes) ? data.mistakes.filter((m) => isObj(m) && (m.question || m.answer)).length : 0,
+      habits: Array.isArray(data.habits) ? data.habits.filter((h) => isObj(h) && String(h.title || '').trim()).length : 0,
+      pomos: pomos.filter((p) => Number(p.minutes) > 0).length,
+      tracks: isObj(data.music) && Array.isArray(data.music.tracks)
+        ? data.music.tracks.filter((t) => isObj(t) && /^https?:\/\//i.test(String(t.url || ''))).length : 0,
+      range: spanDates.length ? `${spanDates[0]} — ${spanDates[spanDates.length - 1]}` : '无日期数据'
+    };
+  }
+  function fillImportPreview(file, incoming) {
+    const mine = importStatsOf(state);
+    const meta = new Date(file.lastModified || Date.now()).toLocaleString('zh-CN', { hour12: false });
+    $('importFileMeta').textContent = `${file.name} · ${(file.size / 1024).toFixed(1)} KB · 文件修改时间 ${meta}`;
+    const rows = [
+      ['任务', mine.tasks, incoming.tasks, ' 项'],
+      ['有任务的天数', mine.days, incoming.days, ' 天'],
+      ['周目标', mine.weeks, incoming.weeks, ' 周'],
+      ['知识点', mine.knowledge, incoming.knowledge, ' 条'],
+      ['错题', mine.mistakes, incoming.mistakes, ' 题'],
+      ['习惯', mine.habits, incoming.habits, ' 个'],
+      ['专注记录', mine.pomos, incoming.pomos, ' 次'],
+      ['背景音乐', mine.tracks, incoming.tracks, ' 首']
+    ];
+    $('importSummary').innerHTML = '<div class="import-row"><span>内容</span><span class="ir-val">当前</span><span class="ir-next">导入后</span></div>'
+      + rows.map(([label, cur, next, unit]) => {
+        const cls = next > cur ? ' up' : next < cur ? ' down' : '';
+        return `<div class="import-row"><span>${label}</span><span class="ir-val">${cur}${unit}</span><span class="ir-next${cls}">${next}${unit}</span></div>`;
+      }).join('');
+    $('importRange').textContent = `时间范围：${incoming.range}；当前数据为 ${mine.range}。绿色表示导入后增加，红色表示减少。`;
+  }
   $('importFile').addEventListener('change', async (e) => {
     const file = e.target.files && e.target.files[0];
     e.target.value = '';
@@ -7873,19 +7947,35 @@
       const text = await file.text();
       const data = JSON.parse(text);
       if (!isObj(data)) throw new Error('文件格式不正确');
-      if (!confirm('导入将覆盖当前全部数据，确定继续吗？')) return;
+      const normalized = normalizeState(data);
+      pendingImport = normalized;
+      fillImportPreview(file, importStatsOf(normalized));
+      openDialog($('importPreviewDialog'), $('importCancel'));
+    } catch (err) {
+      pendingImport = null;
+      alert('导入失败：' + (err && err.message ? err.message : '文件格式不正确'));
+    }
+  });
+  $('importCancel').onclick = () => { pendingImport = null; $('importPreviewDialog').close(); };
+  $('importPreviewDialog').addEventListener('close', () => { pendingImport = null; });
+  $('importConfirm').onclick = () => {
+    const data = pendingImport;
+    if (!data) { $('importPreviewDialog').close(); return; }
+    pendingImport = null;
+    try {
       createBackup('导入前');
-      state = normalizeState(data);
+      state = data;
       saveState();
       applyTheme(state.settings.theme);
       resetTimer('focus');
       renderAll();
+      $('importPreviewDialog').close();
       $('settingsDialog').close();
       toast('数据导入成功');
     } catch (err) {
-      alert('导入失败：' + (err && err.message ? err.message : '文件格式不正确'));
+      alert('导入失败：' + (err && err.message ? err.message : '未知错误'));
     }
-  });
+  };
   $('clearBtn').onclick = () => {
     if (!confirm('确定清空全部数据吗？此操作不可恢复。')) return;
     createBackup('清空前');
