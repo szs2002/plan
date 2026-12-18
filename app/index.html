@@ -620,7 +620,18 @@
   .switch-row input{width:16px;height:16px;accent-color:var(--brand);cursor:pointer}
   .data-actions{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 6px;padding-top:14px;border-top:1px solid var(--line)}
   .data-actions .btn{flex:1;justify-content:center}
-  .dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
+  .dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:18px;flex-wrap:wrap}
+  .scope-choice{display:flex;gap:8px;flex-wrap:wrap}
+  .scope-opt{
+    display:flex;align-items:center;gap:7px;padding:9px 12px;border:1px solid var(--line);
+    border-radius:10px;background:var(--card-soft);font-size:12.5px;cursor:pointer;
+    transition:border-color .15s ease,background .15s ease,color .15s ease;
+  }
+  .scope-opt input{width:15px;height:15px;margin:0;accent-color:var(--brand);cursor:pointer}
+  .scope-opt:has(input:checked){border-color:var(--brand);background:rgba(var(--brand-rgb),.1);color:var(--brand);font-weight:600}
+  .scope-opt:has(input:focus-visible){outline:2px solid var(--brand);outline-offset:2px}
+  .scope-hint{margin:8px 0 0;line-height:1.55}
+  .repeat-del-desc{margin:0 0 6px;line-height:1.6}
   #reportPreviewDialog{width:min(94vw,600px)}
   .report-preview{
     margin:0 0 4px;padding:12px;border:1px solid var(--line);border-radius:12px;
@@ -2181,6 +2192,14 @@
         <option value="monthly">每月</option>
       </select>
     </div>
+    <div class="field" id="editTaskScopeField" hidden>
+      <label>修改范围</label>
+      <div class="scope-choice" role="radiogroup" aria-label="修改范围">
+        <label class="scope-opt"><input type="radio" name="editTaskScope" value="one" checked>仅本次</label>
+        <label class="scope-opt"><input type="radio" name="editTaskScope" value="series">整个系列（<span id="editSeriesCount">1</span> 次）</label>
+      </div>
+      <p class="muted small scope-hint" id="editSeriesHint" hidden>整个系列会同步标题、科目、优先级、时长、重复规则与备注；各次的日期、完成状态和子任务保持不变。</p>
+    </div>
     <div class="field">
       <label for="editTaskNotes">备注</label>
       <textarea id="editTaskNotes" rows="3" maxlength="2000" placeholder="补充资料链接、完成标准或注意事项"></textarea>
@@ -2228,6 +2247,18 @@
       <button type="button" class="btn ghost" id="reportPreviewClose">关闭</button>
       <button type="button" class="btn ghost" id="reportPreviewCopy">复制 Markdown</button>
       <button type="button" class="btn primary" id="reportPreviewDownload">下载 .md</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="repeatDelDialog" aria-labelledby="repeatDelTitle" aria-describedby="repeatDelDesc">
+  <div class="settings-form">
+    <h2 id="repeatDelTitle">删除重复任务</h2>
+    <p class="muted small repeat-del-desc" id="repeatDelDesc"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn ghost" id="repeatDelCancel">取消</button>
+      <button type="button" class="btn ghost" id="repeatDelOne">仅删除本次</button>
+      <button type="button" class="btn danger" id="repeatDelAll">删除整个系列</button>
     </div>
   </div>
 </dialog>
@@ -2892,6 +2923,17 @@
       createdAt: Date.now()
     }));
     return nextKey;
+  }
+  // 按 repeatId 聚合重复系列；没有 repeatId 的旧任务不属于任何系列，等同单次任务
+  function seriesList(repeatId) {
+    if (!repeatId) return [];
+    const out = [];
+    Object.keys(state.tasks).sort().forEach((dayKey) => {
+      (state.tasks[dayKey] || []).forEach((task) => {
+        if (task.repeatId === repeatId) out.push({ dayKey, task });
+      });
+    });
+    return out;
   }
   function overdueEntries() {
     const tk = todayKey();
@@ -3736,6 +3778,11 @@
     }
     if (taskEmptySub) taskEmptySub.hidden = !noTaskAtAll;
     if (taskEmptyAction) taskEmptyAction.hidden = !noTaskAtAll;
+    // 系列规模：同一 repeatId 的任务数，用于重复徽章标注；无 repeatId 的旧任务视为单次
+    const repeatCounts = {};
+    Object.keys(state.tasks).forEach((dayKey) => (state.tasks[dayKey] || []).forEach((t) => {
+      if (t.repeatId) repeatCounts[t.repeatId] = (repeatCounts[t.repeatId] || 0) + 1;
+    }));
     $('taskList').innerHTML = filtered.map(({ task: t, dayKey }) => {
       const color = subjectColor(t.subject);
       const subtasks = t.subtasks || [];
@@ -3759,7 +3806,7 @@
             <button type="button" class="prio prio-btn prio-${t.priority || 'medium'}" data-prio title="点击切换优先级">${PRIORITY_LABELS[t.priority] || '中'}</button>
             <span>⏱ ${Number(t.estMin) || 25} 分钟</span>
             ${pomoDone ? `<span class="${pomoDone >= estPomos ? 'pomo-done' : ''}">🍅 ${pomoDone}/${estPomos}</span>` : `<span class="muted">🍅 0/${estPomos}</span>`}
-            ${t.repeat && t.repeat !== 'none' ? `<span class="repeat-badge">🔁 ${REPEAT_LABELS[t.repeat] || '重复'}</span>` : ''}
+            ${t.repeat && t.repeat !== 'none' ? `<span class="repeat-badge"${t.repeatId ? ` title="重复系列，共 ${repeatCounts[t.repeatId] || 1} 次"` : ''}>🔁 ${REPEAT_LABELS[t.repeat] || '重复'}${t.repeatId && repeatCounts[t.repeatId] > 1 ? ` · ${repeatCounts[t.repeatId]} 次` : ''}</span>` : ''}
             ${t.done && t.doneAt ? `<span class="task-done-time">完成于 ${formatClock(t.doneAt)}</span>` : ''}
           </div>
           ${t.notes ? `<div class="task-notes">${esc(t.notes)}</div>` : ''}
@@ -5698,6 +5745,7 @@
   /* ============ 任务 / 知识点编辑 ============ */
   let editingTask = null;
   let editingKnow = null;
+  let pendingRepeatDelete = null;
   function fillSubjectOptions(select, current) {
     select.innerHTML = SUBJECTS.map((s) =>
       `<option value="${s.name}"${s.name === current ? ' selected' : ''}>${s.name}</option>`
@@ -5732,7 +5780,64 @@
     $('editTaskNotes').value = task.notes || '';
     $('editTaskSubtasks').innerHTML = (task.subtasks || []).map(editSubtaskRow).join('');
     $('editSubtaskInput').value = '';
+    // 只有能按 repeatId 聚合到 2 次以上时才提供「仅本次 / 整个系列」选择
+    const series = seriesList(task.repeatId);
+    $('editTaskScopeField').hidden = series.length < 2;
+    $('editSeriesCount').textContent = String(series.length);
+    $('editTaskDate').disabled = false;
+    $('editSeriesHint').hidden = true;
+    document.querySelectorAll('input[name="editTaskScope"]').forEach((r) => { r.checked = r.value === 'one'; });
     openDialog($('taskEditDialog'), $('editTaskTitle'));
+  }
+  function deleteSingleTask(dayKey, id) {
+    const arr = state.tasks[dayKey] || [];
+    const idx = arr.findIndex((t) => t.id === id);
+    if (idx < 0) return;
+    const removed = arr.splice(idx, 1)[0];
+    if (!arr.length) delete state.tasks[dayKey];
+    saveState();
+    renderAll();
+    showToast('已删除任务', '撤销', () => {
+      if (!state.tasks[dayKey]) state.tasks[dayKey] = [];
+      state.tasks[dayKey].splice(Math.min(idx, state.tasks[dayKey].length), 0, removed);
+      saveState();
+      renderAll();
+      toast('已恢复任务');
+    });
+  }
+  function openRepeatDelete(dayKey, id) {
+    const task = (state.tasks[dayKey] || []).find((t) => t.id === id);
+    if (!task) return;
+    const series = seriesList(task.repeatId);
+    pendingRepeatDelete = { dayKey, id };
+    $('repeatDelDesc').textContent = `「${task.title}」是按「${REPEAT_LABELS[task.repeat] || '重复'}」生成的系列，共 ${series.length} 次（${series[0].dayKey} — ${series[series.length - 1].dayKey}）。`;
+    openDialog($('repeatDelDialog'), $('repeatDelCancel'));
+  }
+  function deleteRepeatSeries(repeatId) {
+    const series = seriesList(repeatId);
+    if (!series.length) return;
+    const snapshot = series.map(({ dayKey, task }) => ({
+      dayKey, id: task.id, at: (state.tasks[dayKey] || []).indexOf(task), data: JSON.parse(JSON.stringify(task))
+    }));
+    const days = Array.from(new Set(series.map(({ dayKey }) => dayKey)));
+    const ids = new Set(series.map(({ task }) => task.id));
+    days.forEach((dayKey) => {
+      state.tasks[dayKey] = (state.tasks[dayKey] || []).filter((t) => !ids.has(t.id));
+      if (!state.tasks[dayKey].length) delete state.tasks[dayKey];
+    });
+    saveState();
+    renderAll();
+    showToast(`已删除整个系列（${series.length} 次）`, '撤销', () => {
+      snapshot.forEach(({ dayKey, id, at, data }) => {
+        const list = state.tasks[dayKey] || (state.tasks[dayKey] = []);
+        const i = list.findIndex((t) => t.id === id);
+        if (i >= 0) list[i] = data;
+        else list.splice(Math.min(at, list.length), 0, data);
+      });
+      saveState();
+      renderAll();
+      toast('已恢复任务系列');
+    });
   }
   function openKnowEdit(id) {
     const k = findKnowledgeById(id);
@@ -5789,6 +5894,7 @@
   });
   $('taskEditDialog').addEventListener('close', () => { editingTask = null; });
   $('knowEditDialog').addEventListener('close', () => { editingKnow = null; });
+  $('repeatDelDialog').addEventListener('close', () => { pendingRepeatDelete = null; });
 
   /* ============ 事件绑定 ============ */
   // 顶部与导航
@@ -6036,20 +6142,14 @@
       return;
     }
     if (!e.target.closest('[data-del]')) return;
-    const arr = state.tasks[dayKey] || [];
-    const idx = arr.findIndex((t) => t.id === li.dataset.id);
-    if (idx < 0) return;
-    const removed = arr.splice(idx, 1)[0];
-    if (!arr.length) delete state.tasks[dayKey];
-    saveState();
-    renderAll();
-    showToast('已删除任务', '撤销', () => {
-      if (!state.tasks[dayKey]) state.tasks[dayKey] = [];
-      state.tasks[dayKey].splice(Math.min(idx, state.tasks[dayKey].length), 0, removed);
-      saveState();
-      renderAll();
-      toast('已恢复任务');
-    });
+    const target = (state.tasks[dayKey] || []).find((t) => t.id === li.dataset.id);
+    if (!target) return;
+    // 旧任务没有 repeatId，按单次任务直接删除；系列任务先让用户选择删除范围
+    if (target.repeatId && seriesList(target.repeatId).length >= 2) {
+      openRepeatDelete(dayKey, target.id);
+      return;
+    }
+    deleteSingleTask(dayKey, target.id);
   });
 
   $('completeAllBtn').addEventListener('click', () => {
@@ -6502,6 +6602,26 @@
 
   // 编辑弹窗
   $('cancelTaskEdit').onclick = () => { $('taskEditDialog').close(); editingTask = null; };
+  // 修改范围：选「整个系列」时日期由各次自带，禁用日期输入并显示说明
+  document.querySelectorAll('input[name="editTaskScope"]').forEach((radio) => {
+    radio.addEventListener('change', () => {
+      const whole = radio.checked && radio.value === 'series';
+      $('editTaskDate').disabled = whole;
+      $('editSeriesHint').hidden = !whole;
+    });
+  });
+  $('repeatDelCancel').onclick = () => { $('repeatDelDialog').close(); };
+  $('repeatDelOne').onclick = () => {
+    const pending = pendingRepeatDelete;
+    $('repeatDelDialog').close();
+    if (pending) deleteSingleTask(pending.dayKey, pending.id);
+  };
+  $('repeatDelAll').onclick = () => {
+    const pending = pendingRepeatDelete;
+    $('repeatDelDialog').close();
+    const task = pending && (state.tasks[pending.dayKey] || []).find((t) => t.id === pending.id);
+    if (task) deleteRepeatSeries(task.repeatId);
+  };
   $('editAddSubtask').onclick = addEditSubtask;
   $('editSubtaskInput').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); addEditSubtask(); }
@@ -6519,21 +6639,54 @@
     const arr = state.tasks[oldKey] || [];
     const idx = arr.findIndex((t) => t.id === editingTask.id);
     if (idx < 0) { $('taskEditDialog').close(); editingTask = null; return; }
+    const scopeInput = document.querySelector('input[name="editTaskScope"]:checked');
+    const wholeSeries = !$('editTaskScopeField').hidden && !!scopeInput && scopeInput.value === 'series';
+    const task = arr[idx];
+    const patch = {
+      title: title.slice(0, 120),
+      subject: $('editTaskSubject').value,
+      priority: $('editTaskPriority').value,
+      estMin: Math.max(5, Math.min(240, Number($('editTaskEstimate').value) || 25)),
+      repeat: ['daily', 'weekly', 'monthly'].includes($('editTaskRepeat').value) ? $('editTaskRepeat').value : 'none',
+      notes: $('editTaskNotes').value.slice(0, 2000)
+    };
+    if (wholeSeries) {
+      // 整个系列：同步字段与重复规则，各次的日期、完成状态、子任务保持原样
+      const series = seriesList(task.repeatId);
+      const snapshot = series.map(({ dayKey, task: t }) => ({
+        dayKey, id: t.id, at: (state.tasks[dayKey] || []).indexOf(t), data: JSON.parse(JSON.stringify(t))
+      }));
+      const seriesId = patch.repeat === 'none' ? null : task.repeatId;
+      series.forEach(({ task: t }) => {
+        Object.assign(t, patch);
+        t.repeatId = seriesId;
+      });
+      saveState();
+      $('taskEditDialog').close();
+      editingTask = null;
+      renderAll();
+      showToast(`已更新整个系列（${series.length} 次）`, '撤销', () => {
+        snapshot.forEach(({ dayKey, id, at, data }) => {
+          const list = state.tasks[dayKey] || (state.tasks[dayKey] = []);
+          const i = list.findIndex((t) => t.id === id);
+          if (i >= 0) list[i] = data;
+          else list.splice(Math.min(at, list.length), 0, data);
+        });
+        saveState();
+        renderAll();
+        toast('已恢复修改前的任务系列');
+      });
+      return;
+    }
     const newKey = $('editTaskDate').value || oldKey;
     const dateParts = newKey.split('-').map(Number);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(newKey) || !validDate(dateParts[0], dateParts[1], dateParts[2])) {
       toast('请选择有效日期');
       return;
     }
-    const task = arr[idx];
     const before = JSON.parse(JSON.stringify(task));
-    task.title = title.slice(0, 120);
-    task.subject = $('editTaskSubject').value;
-    task.priority = $('editTaskPriority').value;
-    task.estMin = Math.max(5, Math.min(240, Number($('editTaskEstimate').value) || 25));
-    task.repeat = ['daily', 'weekly', 'monthly'].includes($('editTaskRepeat').value) ? $('editTaskRepeat').value : 'none';
+    Object.assign(task, patch);
     if (task.repeat !== 'none' && !task.repeatId) task.repeatId = uid();
-    task.notes = $('editTaskNotes').value.slice(0, 2000);
     task.subtasks = Array.from($('editTaskSubtasks').querySelectorAll('.edit-subtask-row')).slice(0, 30).map((row) => ({
       id: row.dataset.subId || uid(),
       title: row.querySelector('.edit-sub-title').value.trim().slice(0, 120),
