@@ -574,6 +574,10 @@
   .bar-col.today .bar-label{color:var(--brand);font-weight:700}
   .chart-axis{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:10px;color:var(--muted);padding:0 2px 4px;border-bottom:1px dashed var(--line);margin-bottom:2px;font-variant-numeric:tabular-nums}
   .chart-axis .ca-max{color:var(--text);font-weight:600}
+  .week-template{margin-top:14px;padding-top:12px;border-top:1px dashed var(--line)}
+  .week-template-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:12.5px;font-weight:600;margin-bottom:9px;flex-wrap:wrap}
+  .template-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
+  .template-hint{margin:9px 0 0;line-height:1.55}
   .subject-row{margin-bottom:10px}
   .subject-row:last-child{margin-bottom:0}
   .subject-name{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px}
@@ -1586,6 +1590,29 @@
           <div class="goal-progress" id="weekGoalProgress"></div>
           <button class="btn ghost small" type="submit">保存本周目标</button>
         </form>
+        <div class="week-template">
+          <div class="week-template-head">
+            <span>周目标模板</span>
+            <span class="muted small">把常用的一套目标存下来，下周直接套用</span>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="weekTemplateSelect">已有模板</label>
+              <select id="weekTemplateSelect"></select>
+            </div>
+            <div class="field">
+              <label for="weekTemplateName">模板名称</label>
+              <input id="weekTemplateName" type="text" maxlength="30" placeholder="例如 冲刺周 / 常规周">
+            </div>
+          </div>
+          <div class="template-actions">
+            <button type="button" class="btn tiny primary" id="applyWeekTemplate">套用到本周</button>
+            <button type="button" class="btn tiny ghost" id="saveWeekTemplate">存为模板</button>
+            <button type="button" class="btn tiny ghost" id="overwriteWeekTemplate">覆盖所选</button>
+            <button type="button" class="btn tiny danger" id="deleteWeekTemplate">删除所选</button>
+          </div>
+          <p class="muted small template-hint" id="weekTemplateHint">模板包含专注目标、任务目标、本周重点与各科目标；套用只覆盖本周目标，不影响复盘与历史数据。</p>
+        </div>
         </div>
       </details>
 
@@ -2515,6 +2542,7 @@
       mistakes: [],
       badges: {},
       weeks: {},
+      weekTemplates: [],
       habits: [],
       music: { tracks: [], volume: 0.8, netease: null }
     };
@@ -2700,6 +2728,19 @@
       netease
     };
     const weeks = normalizeWeeks(data.weeks);
+    // 周目标模板：旧数据没有该字段时为空数组，不影响原有周目标编辑
+    const weekTemplates = (Array.isArray(data.weekTemplates) ? data.weekTemplates : []).filter(isObj).slice(0, 20).map((t) => {
+      const base = normalizeWeekRecord(t);
+      return {
+        id: String(t.id || uid()),
+        name: String(t.name || '').trim().slice(0, 30),
+        focusTarget: base.focusTarget,
+        taskTarget: base.taskTarget,
+        note: base.note,
+        subjectGoals: base.subjectGoals,
+        createdAt: Number(t.createdAt) || Date.now()
+      };
+    }).filter((t) => t.name);
     const habits = (Array.isArray(data.habits) ? data.habits : []).filter(isObj).slice(0, 100).map((h) => {
       const records = {};
       if (isObj(h.records)) {
@@ -2727,6 +2768,7 @@
       mistakes,
       badges,
       weeks,
+      weekTemplates,
       habits,
       music
     };
@@ -3417,6 +3459,34 @@
       const percent = g.target ? Math.min(100, Math.round((g.actual / g.target) * 100)) : 0;
       return `<div><div class="goal-progress-head"><span>${g.label}</span><b>${g.actual} / ${g.target || '未设目标'}${g.target ? ' ' + g.unit : ''}</b></div><div class="progress"><div style="width:${percent}%"></div></div></div>`;
     }).join('');
+    renderWeekTemplates();
+  }
+  function weekTargetSnapshot() {
+    const config = getWeekConfig(toKey(weekStart(new Date())));
+    return {
+      focusTarget: config.focusTarget,
+      taskTarget: config.taskTarget,
+      note: config.note,
+      subjectGoals: Object.assign({}, config.subjectGoals)
+    };
+  }
+  function selectedWeekTemplate() {
+    const id = $('weekTemplateSelect').value;
+    return (state.weekTemplates || []).find((t) => t.id === id) || null;
+  }
+  function renderWeekTemplates() {
+    const sel = $('weekTemplateSelect');
+    if (!sel) return;
+    const list = state.weekTemplates || [];
+    const prev = sel.value;
+    sel.innerHTML = list.length
+      ? list.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')
+      : '<option value="">暂无模板</option>';
+    if (prev && list.some((t) => t.id === prev)) sel.value = prev;
+    ['applyWeekTemplate', 'overwriteWeekTemplate', 'deleteWeekTemplate'].forEach((id) => {
+      const btn = $(id);
+      if (btn) btn.disabled = !list.length;
+    });
   }
   function renderSubjectGoals() {
     const weekKey = toKey(weekStart(new Date()));
@@ -6382,6 +6452,65 @@
     renderAll();
     toast('本周目标已保存');
   });
+  // 周目标模板：命名保存、套用、覆盖、删除
+  $('weekTemplateSelect').addEventListener('change', () => {
+    const t = selectedWeekTemplate();
+    if (t) $('weekTemplateName').value = t.name;
+  });
+  $('applyWeekTemplate').onclick = () => {
+    const t = selectedWeekTemplate();
+    if (!t) { toast('请先选择一个模板'); return; }
+    const config = ensureWeekConfig(toKey(weekStart(new Date())));
+    config.focusTarget = t.focusTarget;
+    config.taskTarget = t.taskTarget;
+    config.note = t.note;
+    config.subjectGoals = Object.assign({}, t.subjectGoals);
+    saveState();
+    renderAll();
+    toast(`已套用模板「${t.name}」`);
+  };
+  $('saveWeekTemplate').onclick = () => {
+    const name = $('weekTemplateName').value.trim().slice(0, 30);
+    if (!name) { $('weekTemplateName').focus(); toast('请先填写模板名称'); return; }
+    const snap = weekTargetSnapshot();
+    state.weekTemplates = state.weekTemplates || [];
+    const existing = state.weekTemplates.find((t) => t.name === name);
+    if (existing) {
+      if (!confirm(`模板「${name}」已存在，用本周目标覆盖它？`)) return;
+      Object.assign(existing, snap);
+      saveState();
+      renderWeekTemplates();
+      $('weekTemplateSelect').value = existing.id;
+      toast(`已覆盖模板「${name}」`);
+      return;
+    }
+    if (state.weekTemplates.length >= 20) { toast('最多保存 20 个模板'); return; }
+    const created = Object.assign({ id: uid(), name, createdAt: Date.now() }, snap);
+    state.weekTemplates.push(created);
+    saveState();
+    renderWeekTemplates();
+    $('weekTemplateSelect').value = created.id;
+    toast(`已保存模板「${name}」`);
+  };
+  $('overwriteWeekTemplate').onclick = () => {
+    const t = selectedWeekTemplate();
+    if (!t) { toast('请先选择一个模板'); return; }
+    Object.assign(t, weekTargetSnapshot());
+    saveState();
+    renderWeekTemplates();
+    $('weekTemplateSelect').value = t.id;
+    toast(`已用本周目标更新模板「${t.name}」`);
+  };
+  $('deleteWeekTemplate').onclick = () => {
+    const t = selectedWeekTemplate();
+    if (!t) { toast('请先选择一个模板'); return; }
+    if (!confirm(`删除模板「${t.name}」？本周目标不受影响。`)) return;
+    state.weekTemplates = (state.weekTemplates || []).filter((x) => x.id !== t.id);
+    if ($('weekTemplateName').value.trim() === t.name) $('weekTemplateName').value = '';
+    saveState();
+    renderWeekTemplates();
+    toast(`已删除模板「${t.name}」`);
+  };
   $('subjectGoalsForm').addEventListener('submit', (e) => {
     e.preventDefault();
     const config = ensureWeekConfig(toKey(weekStart(new Date())));
