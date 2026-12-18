@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE = 'zsb-planner-v34';
+const CACHE = 'zsb-planner-v35';
 const ASSETS = [
   './', './index.html', './helper.js', './manifest.webmanifest', './icon.svg',
   './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png'

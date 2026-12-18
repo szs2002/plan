@@ -1695,7 +1695,7 @@
           <button type="button" class="btn tiny ghost" id="mistakeShuffleBtn">随机复习</button>
           <button type="button" class="btn tiny ghost" id="masterAllMistakesBtn" hidden>全部掌握</button>
           <button type="button" class="btn tiny ghost" id="exportMistakesBtn">导出 CSV</button>
-          <span class="muted small" id="mistakeReviewHint">按记录顺序复习，答对后可标记掌握</span>
+          <span class="muted small" id="mistakeReviewHint">按到期日期复习，答后选择「忘记 / 模糊 / 记得」安排下次时间</span>
         </div>
         <ul class="mistake-list" id="mistakeList"></ul>
         <div class="empty-state" id="mistakeEmpty">
@@ -2662,6 +2662,9 @@
       answer: String(m.answer || '').trim().slice(0, 300),
       wrong: String(m.wrong || '').trim().slice(0, 300),
       mastered: !!m.mastered,
+      level: Math.max(0, Math.min(5, Math.round(Number(m.level) || 0))),
+      // 旧错题没有 nextReview：未掌握的默认今天到期，已掌握的留空（此处 state 尚未初始化，用 toKey 直接取今天）
+      nextReview: isDateKey(m.nextReview) ? m.nextReview : (m.mastered ? '' : toKey(new Date())),
       reviewCount: Math.max(0, Math.round(Number(m.reviewCount) || 0)),
       lastReview: isDateKey(m.lastReview) ? m.lastReview : '',
       createdAt: Number(m.createdAt) || Date.now()
@@ -4091,7 +4094,24 @@
     return (state.mistakes || []).find((m) => m.id === id);
   }
   function dueMistakes() {
-    return (state.mistakes || []).filter((m) => !m.mastered);
+    const tk = todayKey();
+    return (state.mistakes || []).filter((m) => !m.mastered && (!m.nextReview || m.nextReview <= tk));
+  }
+  // 与知识点共用 REVIEW_STAGES：忘记回生疏、模糊降一档、记得升一档
+  function rateMistake(m, rating) {
+    let level = Math.max(0, Math.min(5, Math.round(Number(m.level) || 0)));
+    if (rating === 'forgot') level = 0;
+    else if (rating === 'fuzzy') level = Math.max(0, level - 1);
+    else level = Math.min(5, level + 1);
+    const stage = reviewStageOf(level);
+    m.level = level;
+    m.reviewCount = (Number(m.reviewCount) || 0) + 1;
+    m.lastReview = todayKey();
+    m.nextReview = toKey(addDays(new Date(), stage.interval));
+    saveState();
+    toast(rating === 'forgot'
+      ? `已回到生疏档，${stage.interval} 天后（${m.nextReview.slice(5)}）再复习`
+      : `已进入${stage.name}档，${stage.interval} 天后（${m.nextReview.slice(5)}）复习`);
   }
   function shuffleMistakeQueue() {
     const ids = dueMistakes().map((m) => m.id);
@@ -4114,22 +4134,32 @@
   function renderMistakes() {
     const all = state.mistakes || [];
     const due = dueMistakes();
-    $('mistakeSummary').textContent = all.length ? `共 ${all.length} 题 · 未掌握 ${due.length} 题` : '共 0 题';
+    const pending = all.filter((m) => !m.mastered);
+    const tk = todayKey();
+    $('mistakeSummary').textContent = all.length
+      ? `共 ${all.length} 题 · 未掌握 ${pending.length} 题 · 今日到期 ${due.length} 题`
+      : '共 0 题';
     const sel = $('mistakeSubject');
     if (sel.options.length !== SUBJECTS.length) {
       sel.innerHTML = SUBJECTS.map((s) => `<option value="${s.name}">${s.name}</option>`).join('');
     }
     $('mistakeEmpty').hidden = all.length > 0;
     $('mistakeReviewBtn').disabled = due.length === 0;
+    $('mistakeReviewBtn').textContent = due.length ? `今日错题 (${due.length})` : '今日错题';
     if ($('masterAllMistakesBtn')) $('masterAllMistakesBtn').hidden = due.length === 0;
     const shuffleBtn = $('mistakeShuffleBtn');
     if (shuffleBtn) {
       shuffleBtn.textContent = mistakeReviewRandom ? '随机：开' : '随机复习';
       shuffleBtn.setAttribute('aria-pressed', String(mistakeReviewRandom));
     }
+    const upcoming = pending
+      .filter((m) => m.nextReview && m.nextReview > tk)
+      .sort((a, b) => a.nextReview.localeCompare(b.nextReview))[0];
     $('mistakeReviewHint').textContent = mistakeReviewMode
       ? (mistakeReviewRandom ? '随机复习中：回想答案后再点「显示答案」' : '复习中：回想答案后再点「显示答案」')
-      : (due.length ? `还有 ${due.length} 题未掌握` : '全部掌握，太棒了 🎉');
+      : (due.length
+        ? `今天有 ${due.length} 道错题到期，按「忘记 / 模糊 / 记得」安排下次复习`
+        : (upcoming ? `今天没有到期错题，下一次复习在 ${upcoming.nextReview.slice(5)}` : '全部掌握，太棒了 🎉'));
 
     if (mistakeReviewMode) {
       if (!due.length) {
@@ -4147,6 +4177,8 @@
 
     $('mistakeList').innerHTML = all.map((m) => {
       const color = subjectColor(m.subject);
+      const stage = reviewStageOf(m.level);
+      const dueNow = !m.mastered && (!m.nextReview || m.nextReview <= tk);
       return `<li class="mistake-item${m.mastered ? ' mastered' : ''}" data-mid="${m.id}">
         <div class="mistake-main">
           <div class="mistake-q">${esc(m.question || '（无题目）')}</div>
@@ -4155,7 +4187,9 @@
           <div class="mistake-meta">
             <span class="subject" style="--c:${color}"><i></i>${esc(m.subject)}</span>
             <span>已练 ${Number(m.reviewCount) || 0} 次</span>
-            ${m.mastered ? '<span class="mistake-mastered">已掌握</span>' : ''}
+            ${m.mastered ? '<span class="mistake-mastered">已掌握</span>'
+              : `<span class="stage ${stage.cls}">${stage.name}</span>
+                 <span>${dueNow ? '今日到期' : `下次 ${String(m.nextReview || '').slice(5)}`}</span>`}
           </div>
         </div>
         <div class="mistake-actions">
@@ -4167,18 +4201,24 @@
   }
 
   function renderMistakeFlash(m, idx, total) {
+    const level = Math.max(0, Math.min(5, Math.round(Number(m.level) || 0)));
+    const stage = reviewStageOf(level);
     $('mistakeList').innerHTML = `<li class="mistake-item flash" data-mid="${m.id}">
       <div class="mistake-flash-top">
         <span class="subject" style="--c:${subjectColor(m.subject)}"><i></i>${esc(m.subject)}</span>
+        <span class="stage ${stage.cls}">${stage.name}</span>
         <span class="muted small">${idx} / ${total}</span>
       </div>
       <div class="mistake-q">${esc(m.question || '（无题目）')}</div>
       <div class="mistake-a" id="mistakeFlashAnswer" hidden><b>答案</b> ${esc(m.answer || '—')}${m.wrong ? `<div class="mistake-w"><b>错因</b> ${esc(m.wrong)}</div>` : ''}</div>
       <div class="mistake-flash-actions">
         <button type="button" class="btn ghost small" id="mistakeFlashShow">显示答案</button>
-        <button type="button" class="btn primary small" data-mmaster hidden>会了</button>
-        <button type="button" class="btn ghost small" data-magain hidden>再练一次</button>
+        <button type="button" class="btn ghost small" data-mrate="forgot" hidden>忘记</button>
+        <button type="button" class="btn ghost small" data-mrate="fuzzy" hidden>模糊</button>
+        <button type="button" class="btn primary small" data-mrate="remember" hidden>记得</button>
       </div>
+      <div class="flash-stage-hint" id="mistakeFlashHint" hidden>忘记 → 回到生疏·1 天后；模糊 → 降一档；记得 → 升一档（生疏 1 天 / 熟悉 3 天 / 掌握 7 天）</div>
+      <div class="flash-meta">熟悉度 Lv.${level} · 已练 ${Number(m.reviewCount) || 0} 次${m.lastReview ? ' · 上次 ' + m.lastReview.slice(5) : ''}</div>
     </li>`;
   }
 
@@ -6416,6 +6456,8 @@
       answer: answer.slice(0, 300),
       wrong: wrong.slice(0, 300),
       mastered: false,
+      level: 0,
+      nextReview: todayKey(),
       reviewCount: 0,
       lastReview: '',
       createdAt: Date.now()
@@ -6444,7 +6486,7 @@
   $('masterAllMistakesBtn').addEventListener('click', () => {
     const due = dueMistakes();
     if (!due.length) return;
-    if (!confirm(`将 ${due.length} 道未掌握错题全部标记为已掌握？`)) return;
+    if (!confirm(`将今日到期的 ${due.length} 道错题全部标记为已掌握？`)) return;
     const ids = due.map((m) => m.id);
     ids.forEach((id) => {
       const m = findMistakeById(id);
@@ -6483,9 +6525,11 @@
       const m = item && findMistakeById(item.dataset.mid);
       if (m) {
         m.mastered = !m.mastered;
+        // 恢复为未掌握时立即回到今日队列，避免出现没有下次复习日期的空档
+        if (!m.mastered) m.nextReview = todayKey();
         saveState();
         renderMistakes();
-        toast(m.mastered ? '已标记掌握' : '已恢复为未掌握');
+        toast(m.mastered ? '已标记掌握' : '已恢复为未掌握，今天可继续复习');
       }
       return;
     }
@@ -6494,24 +6538,17 @@
       const ans = $('mistakeFlashAnswer');
       if (ans) ans.hidden = false;
       show.hidden = true;
-      const master = document.querySelector('#mistakeList [data-mmaster]');
-      const again = document.querySelector('#mistakeList [data-magain]');
-      if (master) master.hidden = false;
-      if (again) again.hidden = false;
+      document.querySelectorAll('#mistakeList [data-mrate]').forEach((btn) => { btn.hidden = false; });
+      const hint = $('mistakeFlashHint');
+      if (hint) hint.hidden = false;
       return;
     }
-    const master = e.target.closest('[data-mmaster]');
-    const again = e.target.closest('[data-magain]');
-    if (master || again) {
-      const item = (master || again).closest('[data-mid]');
+    const rate = e.target.closest('[data-mrate]');
+    if (rate) {
+      const item = rate.closest('[data-mid]');
       const m = item && findMistakeById(item.dataset.mid);
-      if (m) {
-        m.reviewCount = (Number(m.reviewCount) || 0) + 1;
-        m.lastReview = todayKey();
-        if (master) m.mastered = true;
-        saveState();
-      }
-      mistakeReviewIndex++;
+      // 评价后该题进入下次复习日期，自然会从今日队列移除，因此不额外递增下标
+      if (m) rateMistake(m, rate.dataset.mrate);
       renderMistakes();
       return;
     }
@@ -6976,7 +7013,7 @@
   $('exportMistakesBtn').addEventListener('click', () => {
     const list = state.mistakes || [];
     if (!list.length) { toast('还没有错题可以导出'); return; }
-    const rows = [['题目', '答案', '错因', '科目', '状态', '复习次数', '最近复习']];
+    const rows = [['题目', '答案', '错因', '科目', '状态', '复习次数', '最近复习', '熟悉度', '下次复习']];
     list.forEach((m) => rows.push([
       m.question || '',
       m.answer || '',
@@ -6984,7 +7021,9 @@
       m.subject || '',
       m.mastered ? '已掌握' : '未掌握',
       String(Number(m.reviewCount) || 0),
-      m.lastReview || ''
+      m.lastReview || '',
+      String(Math.max(0, Math.min(5, Math.round(Number(m.level) || 0)))),
+      m.nextReview || ''
     ]));
     const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\r\n');
     const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
