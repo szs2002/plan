@@ -7,7 +7,10 @@
 <meta name="description" content="学习自律计划：任务清单、番茄钟、知识点库、背景音乐与学习统计。">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="./icon.svg">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="自律计划">
 <title>学习自律计划</title>
 <style>
   :root{
@@ -852,6 +855,9 @@
   .backup-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
   .backup-info b{font-size:11.5px}
   .backup-info span{font-size:10.5px;color:var(--muted)}
+  .install-block{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+  .install-block[hidden]{display:none}
+  .install-hint{margin:8px 0 0;line-height:1.55}
 
   @media (max-width:760px){
     .month-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -1885,6 +1891,11 @@
       <div class="section-title-row"><h3>自动备份</h3><span class="muted small">最近 7 份，仅存本机</span></div>
       <div class="backup-list" id="backupList"></div>
       <button type="button" class="btn ghost small" id="backupNowBtn">立即备份</button>
+    </div>
+    <div class="install-block" id="installBlock" hidden>
+      <div class="section-title-row"><h3>安装到桌面</h3><span class="muted small">像 App 一样打开，支持离线</span></div>
+      <button type="button" class="btn ghost small" id="installAppBtn" hidden>安装到桌面</button>
+      <p class="muted small install-hint" id="installHint" hidden>iOS Safari：点击「分享」→「添加到主屏幕」。</p>
     </div>
     <div class="dialog-actions">
       <button type="button" class="btn ghost" id="cancelSettings">取消</button>
@@ -6861,6 +6872,50 @@
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     });
   }
+
+  /* ============ PWA 安装入口 ============ */
+  let deferredInstallPrompt = null;
+  function isStandaloneApp() {
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+      || window.navigator.standalone === true;
+  }
+  function renderInstallEntry() {
+    const block = $('installBlock');
+    if (!block) return;
+    const btn = $('installAppBtn');
+    const hint = $('installHint');
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+    const canPrompt = !!deferredInstallPrompt;
+    const showIOSHint = isIOS && !canPrompt && !isStandaloneApp();
+    block.hidden = isStandaloneApp() || (!canPrompt && !showIOSHint);
+    if (btn) btn.hidden = !canPrompt;
+    if (hint) hint.hidden = !showIOSHint;
+  }
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    renderInstallEntry();
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    renderInstallEntry();
+    toast('已安装到桌面');
+  });
+  if ($('installAppBtn')) {
+    $('installAppBtn').addEventListener('click', () => {
+      const promptEvent = deferredInstallPrompt;
+      if (!promptEvent) return;
+      // 先清空事件引用并收起入口，防止重复点击；userChoice 落定或超时后统一刷新状态
+      deferredInstallPrompt = null;
+      try { promptEvent.prompt(); } catch (err) {}
+      const done = () => renderInstallEntry();
+      if (promptEvent.userChoice && typeof promptEvent.userChoice.then === 'function') {
+        promptEvent.userChoice.then(done, done);
+      }
+      setTimeout(done, 3000);
+    });
+  }
+  renderInstallEntry();
 })();
 </script>
 </body>

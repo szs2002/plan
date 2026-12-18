@@ -1,7 +1,10 @@
 'use strict';
 
-const CACHE = 'zsb-planner-v18';
-const ASSETS = ['./', './index.html', './helper.js', './manifest.webmanifest', './icon.svg'];
+const CACHE = 'zsb-planner-v19';
+const ASSETS = [
+  './', './index.html', './helper.js', './manifest.webmanifest', './icon.svg',
+  './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png'
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
