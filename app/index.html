@@ -214,6 +214,23 @@
   .know-item.done .know-title{text-decoration:line-through;color:var(--muted)}
   .know-meta{display:flex;align-items:center;gap:8px;margin-top:4px;font-size:10.5px;color:var(--muted);flex-wrap:wrap}
   .know-actions{display:flex;align-items:center;gap:5px;flex:0 0 auto;flex-wrap:wrap;justify-content:flex-end}
+  /* ---------- 复习三档 ---------- */
+  .review-legend{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 11px}
+  .review-legend span{display:inline-flex;align-items:center;gap:3px;padding:4px 9px;border-radius:999px;background:var(--chip);font-size:10.5px;color:var(--muted)}
+  .review-legend b{color:var(--text);font-weight:700}
+  .stage{display:inline-flex;align-items:center;justify-content:center;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:700;letter-spacing:.2px;white-space:nowrap}
+  .stage-new{background:rgba(239,68,68,.13);color:#e0322f}
+  .stage-familiar{background:rgba(245,158,11,.16);color:#c2760a}
+  .stage-mastered{background:rgba(18,183,106,.15);color:#0b8f57}
+  .review-queue-list{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:6px;max-height:176px;overflow:auto}
+  .rq-item{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:6px 10px;border-radius:11px;background:var(--card-soft);border:1px solid transparent;cursor:pointer;text-align:left;font:inherit;color:inherit}
+  .rq-item:hover{border-color:var(--line)}
+  .rq-item.active{border-color:var(--brand);background:rgba(var(--brand-rgb),.08)}
+  .rq-idx{font-size:11px;color:var(--muted);min-width:16px;text-align:right}
+  .rq-title{flex:1;min-width:0;font-size:12.5px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .rq-due{font-size:10.5px;color:var(--muted);white-space:nowrap}
+  .rq-empty{min-height:28px;display:flex;align-items:center}
+  .flash-stage-hint{margin-top:8px;font-size:10.5px;line-height:1.5;color:var(--muted)}
   .mini-btn{
     appearance:none;font:inherit;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;
     border:1px solid var(--line);background:var(--card);color:var(--muted);padding:3px 7px;border-radius:7px;
@@ -1428,6 +1445,13 @@
             <button type="button" class="btn tiny ghost" id="queueToTasks">加入今日任务</button>
           </div>
         </div>
+        <div class="review-legend" aria-label="复习调度规则">
+          <span>忘记 → <b>生疏</b> 1 天</span>
+          <span>模糊 → <b>降一档</b></span>
+          <span>记得 → <b>升一档</b></span>
+          <span><b>生疏</b> 1 天 · <b>熟悉</b> 3 天 · <b>掌握</b> 7 天</span>
+        </div>
+        <ul class="review-queue-list" id="reviewQueueList" aria-label="今日待复习队列"></ul>
         <div class="flashcard-box" id="flashcardBox"></div>
       </section>
       <section class="card knowledge-card app-view" data-view-panel="knowledge" hidden>
@@ -2106,7 +2130,12 @@
   const SUBJECT_COLORS = SUBJECTS.reduce((m, s) => (m[s.name] = s.color, m), {});
   const PRIORITY_LABELS = { high: '高', medium: '中', low: '低' };
   const REPEAT_LABELS = { daily: '每日', weekly: '每周', monthly: '每月' };
-  const REVIEW_INTERVALS = [1, 2, 4, 7, 15, 30];
+  // 复习调度三档：level 复用旧字段（0–5），档位由 level 区间推导，不做数据结构迁移
+  const REVIEW_STAGES = [
+    { id: 'new', name: '生疏', maxLevel: 1, interval: 1, cls: 'stage-new' },
+    { id: 'familiar', name: '熟悉', maxLevel: 3, interval: 3, cls: 'stage-familiar' },
+    { id: 'mastered', name: '掌握', maxLevel: 5, interval: 7, cls: 'stage-mastered' }
+  ];
   const BACKUP_KEY = 'zsb-planner-backups-v1';
   const WEEK_CHARS = '日一二三四五六';
   const MOOD_LABELS = { 5: '超棒', 4: '不错', 3: '一般', 2: '有点累', 1: '状态差' };
@@ -3441,6 +3470,16 @@
     }
   }
 
+  /* ============ 复习调度：三档规则 ============ */
+  function reviewStageOf(rawLevel) {
+    const level = Math.max(0, Math.min(5, Math.round(Number(rawLevel) || 0)));
+    return REVIEW_STAGES.find((s) => level <= s.maxLevel) || REVIEW_STAGES[REVIEW_STAGES.length - 1];
+  }
+  function reviewStageChip(k) {
+    const stage = reviewStageOf(k.reviewLevel);
+    return `<span class="stage ${stage.cls}">${stage.name}</span>`;
+  }
+
   /* ============ 渲染：复习队列 ============ */
   function renderReviewQueue() {
     const due = dueKnowledge();
@@ -3455,10 +3494,12 @@
       .filter((k) => !k.done && k.nextReview && k.nextReview > todayKey())
       .sort((a, b) => a.nextReview.localeCompare(b.nextReview))[0];
     $('reviewQueueHint').textContent = due.length
-      ? `按记忆曲线安排，今天有 ${due.length} 个知识点待复习`
+      ? `今天有 ${due.length} 个知识点待复习，按「忘记 / 模糊 / 记得」三档安排下次时间`
       : (upcoming ? `今天没有到期内容，下一次复习在 ${upcoming.nextReview}` : '还没有待复习的知识点，先往库里添加吧');
 
+    const queueEl = $('reviewQueueList');
     if (!due.length) {
+      if (queueEl) queueEl.innerHTML = '<li class="rq-empty muted small">今日队列已清空</li>';
       $('flashcardBox').innerHTML = '<div class="flash-empty">🎉 今日复习已完成<br><span class="muted small">新知识点会自动进入复习队列</span></div>';
       flashId = null;
       flashRevealed = false;
@@ -3470,12 +3511,29 @@
       flashId = current.id;
       flashRevealed = false;
     }
+    const tk = todayKey();
+    if (queueEl) {
+      queueEl.innerHTML = due.map((k, i) => {
+        const stage = reviewStageOf(k.reviewLevel);
+        const overdue = k.nextReview && k.nextReview < tk;
+        return `<li>
+          <button type="button" class="rq-item${k.id === current.id ? ' active' : ''}" data-rqid="${k.id}">
+            <span class="rq-idx">${i + 1}</span>
+            <span class="rq-title">${esc(k.title)}</span>
+            <span class="stage ${stage.cls}">${stage.name}</span>
+            <span class="rq-due">${overdue ? '逾期 ' + k.nextReview.slice(5) : '今日'}</span>
+          </button>
+        </li>`;
+      }).join('');
+    }
     const idx = due.indexOf(current) + 1;
     const level = Math.min(5, Math.max(0, Number(current.reviewLevel) || 0));
+    const stage = reviewStageOf(level);
     const answer = String(current.notes || '').trim();
     $('flashcardBox').innerHTML = `<div class="flashcard">
       <div class="flash-top">
         <span class="subject" style="--c:${subjectColor(current.subject)}"><i></i>${esc(current.subject)}</span>
+        <span class="stage ${stage.cls}">${stage.name}</span>
         <span class="flash-progress">${idx} / ${due.length}</span>
       </div>
       <div class="flash-question">${esc(current.title)}</div>
@@ -3484,7 +3542,8 @@
           <button type="button" class="btn ghost" data-rate="forgot">忘记</button>
           <button type="button" class="btn ghost" data-rate="fuzzy">模糊</button>
           <button type="button" class="btn primary" data-rate="remember">记得</button>
-        </div>` : '<button type="button" class="btn primary wide" id="flashShow">显示答案</button>'}
+        </div>
+        <div class="flash-stage-hint">忘记 → 回到生疏·1 天后；模糊 → 降一档；记得 → 升一档（生疏 1 天 / 熟悉 3 天 / 掌握 7 天）</div>` : '<button type="button" class="btn primary wide" id="flashShow">显示答案</button>'}
       <div class="flash-meta">熟悉度 Lv.${level} · 已复习 ${Number(current.reviewCount) || 0} 次${current.lastReview ? ' · 上次 ' + current.lastReview.slice(5) : ''}</div>
     </div>`;
   }
@@ -3492,17 +3551,11 @@
     const k = findKnowledgeById(id);
     if (!k) return;
     let level = Math.min(5, Math.max(0, Number(k.reviewLevel) || 0));
-    let interval;
-    if (rating === 'forgot') {
-      level = 0;
-      interval = 1;
-    } else if (rating === 'fuzzy') {
-      level = Math.max(0, level - 1);
-      interval = Math.max(1, Math.round(REVIEW_INTERVALS[level] / 2));
-    } else {
-      level = Math.min(5, level + 1);
-      interval = REVIEW_INTERVALS[level];
-    }
+    if (rating === 'forgot') level = 0;
+    else if (rating === 'fuzzy') level = Math.max(0, level - 1);
+    else level = Math.min(5, level + 1);
+    const stage = reviewStageOf(level);
+    const interval = stage.interval;
     k.reviewLevel = level;
     k.reviewCount = (Number(k.reviewCount) || 0) + 1;
     k.lastReview = todayKey();
@@ -3511,7 +3564,9 @@
     flashId = null;
     flashRevealed = false;
     renderAll();
-    toast(rating === 'forgot' ? '忘记没关系，明天再复习一次' : `已安排 ${interval} 天后复习`);
+    toast(rating === 'forgot'
+      ? `已回到生疏档，${interval} 天后（${k.nextReview.slice(5)}）再复习`
+      : `已进入${stage.name}档，${interval} 天后（${k.nextReview.slice(5)}）复习`);
   }
   function queueToTasks() {
     const due = dueKnowledge().slice(0, 20);
@@ -3623,6 +3678,7 @@
             <span>${k.done ? '已掌握' : '未掌握'}</span>
             ${!k.done && (!k.nextReview || k.nextReview <= tk) ? '<span class="know-due">待复习</span>' : ''}
             ${!k.done && k.nextReview && k.nextReview > tk ? `<span>下次复习 ${k.nextReview.slice(5)}</span>` : ''}
+            ${!k.done ? reviewStageChip(k) : ''}
             ${k.reviewLevel ? `<span>Lv.${k.reviewLevel}</span>` : ''}
           </div>
         </div>
@@ -5667,6 +5723,13 @@
     if (rate && flashId) rateKnowledge(flashId, rate.dataset.rate);
   });
   $('queueToTasks').onclick = queueToTasks;
+  $('reviewQueueList').addEventListener('click', (e) => {
+    const item = e.target.closest('[data-rqid]');
+    if (!item) return;
+    flashId = item.dataset.rqid;
+    flashRevealed = false;
+    renderReviewQueue();
+  });
   $('backupList').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-restore]');
     if (btn) restoreBackup(btn.dataset.restore);
