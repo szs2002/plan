@@ -360,6 +360,8 @@
   .mw-item .del:hover{color:#ff8a9a}
   .mw-empty{font-size:11.5px;color:rgba(224,230,255,.5);text-align:center;padding:10px 0}
   .mc-note{margin:10px 0 0;font-size:10.5px;line-height:1.55;color:rgba(224,230,255,.42)}
+  .mc-note summary{cursor:pointer;color:rgba(224,230,255,.62)}
+  .mc-note p{margin:5px 0 0}
 
   /* ---------- immersive player ---------- */
   .no-scroll{overflow:hidden}
@@ -469,6 +471,8 @@
   .remote-status.online{color:var(--success)}
   .remote-status.online i{background:var(--success);box-shadow:0 0 0 3px rgba(18,183,106,.14)}
   .remote-hint{font-size:11.5px;color:var(--muted);line-height:1.55;margin:0 0 13px}
+  .remote-hint summary{cursor:pointer}
+  .remote-hint p{margin:5px 0 0}
   .remote-controls{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
   .rc-btn{
     appearance:none;font-family:inherit;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;
@@ -1180,6 +1184,29 @@
     .welcome-foot{flex-direction:column;align-items:stretch}
     .welcome-foot .btn{justify-content:center}
   }
+
+  /* ---------- P2: 触摸目标统一到至少 44px ---------- */
+  .btn{min-height:44px}
+  .btn.tiny{min-height:44px}
+  .icon-btn,.icon-btn.small{width:44px;height:44px;min-width:44px;min-height:44px}
+  .segmented{padding:2px}
+  .segmented button{min-height:44px;padding:4px 12px}
+  .quick-defaults .add-row input,.quick-defaults .add-row select{min-height:44px}
+  .task-filter-grid input,.task-filter-grid select{min-height:44px}
+  .habit-form input{min-height:44px}
+  .field input,.field select{min-height:44px}
+  .subtask-add input,.subtask-add .btn{min-height:44px}
+  .subject-goal-controls input{min-height:44px}
+  .edit-subtask-row input[type="text"],.subtask-editor-add input{min-height:44px}
+  .rc-btn{width:44px;height:44px}
+  .rc-main,.rc-small{height:44px}
+  .mc-icon,.mc-mini{width:44px;height:44px}
+  .mc-add-btn{min-height:44px}
+  .habit-day{min-height:44px}
+  .mini-btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px}
+  /* 音乐卡片为深色底，说明摘要需用浅色文字 */
+  .music-card .mc-note,.music-card .mc-note summary{color:rgba(224,230,255,.62)}
+  .music-card .mc-note p{color:rgba(224,230,255,.5)}
 </style>
 </head>
 <body>
@@ -1620,7 +1647,7 @@
           <input type="file" id="mwFileInput" accept="audio/*" multiple hidden>
         </div>
         <ul class="mw-list mc-list" id="mwList"></ul>
-        <p class="mc-note">可播放本地音乐或音频直链；本地音乐保存在浏览器中，刷新不丢。</p>
+        <details class="tool-details mc-note"><summary>播放说明</summary><p>可播放本地音乐或音频直链；本地音乐保存在浏览器中，刷新不丢。</p></details>
         <audio id="mwAudio" preload="auto"></audio>
       </section>
 
@@ -1643,7 +1670,7 @@
           <h2>音乐 App 遥控 <span class="pc-badge">PC</span></h2>
           <span class="remote-status offline" id="remoteStatus"><i></i>未连接</span>
         </div>
-        <p class="remote-hint">控制本机网易云音乐 / 汽水音乐 PC 版，需先在电脑运行本地助手。</p>
+        <details class="tool-details remote-hint"><summary>遥控说明</summary><p>控制本机网易云音乐 / 汽水音乐 PC 版，需先在电脑运行本地助手。</p></details>
         <div class="remote-controls">
           <button type="button" class="rc-btn" data-remote="prev" title="上一首" aria-label="上一首">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h2v12H6zm12 0v12L9 12z"/></svg>
@@ -2227,9 +2254,69 @@
       createdAt: Number(task.createdAt) || Date.now()
     };
   }
+  // 单条周配置清洗：把任意输入收敛为固定结构，供归一化与同周合并复用
+  function normalizeWeekRecord(raw) {
+    const w = isObj(raw) ? raw : {};
+    const subjectGoals = {};
+    if (isObj(w.subjectGoals)) {
+      SUBJECTS.forEach(({ name }) => {
+        const value = Number(w.subjectGoals[name]);
+        if (Number.isFinite(value) && value > 0) subjectGoals[name] = Math.min(10080, Math.round(value));
+      });
+    }
+    const review = isObj(w.review) ? w.review : {};
+    return {
+      focusTarget: Math.max(0, Math.min(10080, Math.round(Number(w.focusTarget) || 0))),
+      taskTarget: Math.max(0, Math.min(500, Math.round(Number(w.taskTarget) || 0))),
+      note: String(w.note || '').slice(0, 1000),
+      subjectGoals,
+      review: {
+        good: String(review.good || '').slice(0, 2000),
+        bad: String(review.bad || '').slice(0, 2000),
+        next: String(review.next || '').slice(0, 2000)
+      }
+    };
+  }
+  // 文本合并：按行去重后拼接，保证重复归一化不会再改动内容
+  function mergeWeekText(a, b, max) {
+    const left = String(a || '');
+    if (!b) return left.slice(0, max);
+    const lines = [];
+    left.split('\n').concat(String(b).split('\n')).forEach((line) => {
+      const text = line.trim();
+      if (text && !lines.includes(text)) lines.push(text);
+    });
+    return lines.join('\n').slice(0, max);
+  }
+  // 同周多条记录合并：数值目标取较大值（不叠加，避免重复数据把目标放大），文本按行去重拼接
+  function mergeWeekRecord(base, incoming) {
+    base.focusTarget = Math.max(base.focusTarget, incoming.focusTarget);
+    base.taskTarget = Math.max(base.taskTarget, incoming.taskTarget);
+    base.note = mergeWeekText(base.note, incoming.note, 1000);
+    SUBJECTS.forEach(({ name }) => {
+      const value = Math.max(base.subjectGoals[name] || 0, incoming.subjectGoals[name] || 0);
+      if (value > 0) base.subjectGoals[name] = value;
+    });
+    ['good', 'bad', 'next'].forEach((field) => {
+      base.review[field] = mergeWeekText(base.review[field], incoming.review[field], 2000);
+    });
+    return base;
+  }
+  // weeks 周一键归一化：非周一键按所在周归并到周一，同周记录合并后写入同一条目
+  function normalizeWeeks(rawWeeks) {
+    const weeks = {};
+    if (!isObj(rawWeeks)) return weeks;
+    Object.keys(rawWeeks).filter(isDateKey).sort().forEach((key) => {
+      const monday = toKey(weekStart(key));
+      const record = normalizeWeekRecord(rawWeeks[key]);
+      weeks[monday] = weeks[monday] ? mergeWeekRecord(weeks[monday], record) : record;
+    });
+    return weeks;
+  }
   function normalizeState(p) {
     const data = isObj(p) ? p : {};
-    const s = Object.assign(defaultSettings(), isObj(data.settings) ? data.settings : {});
+    const settingsBase = defaultSettings();
+    const s = Object.assign({}, settingsBase, isObj(data.settings) ? data.settings : {});
     s.focusMin = Math.max(1, Math.min(180, Number(s.focusMin) || 25));
     s.breakMin = Math.max(1, Math.min(60, Number(s.breakMin) || 5));
     s.longBreakMin = Math.max(1, Math.min(90, Number(s.longBreakMin) || 15));
@@ -2243,6 +2330,10 @@
       const legacy = s.noiseType;
       if (legacy && ['rain', 'waves', 'forest', 'brown'].includes(legacy)) s.noiseMix[legacy] = true;
     }
+    // 白名单式保留已知设置项，旧版遗留字段（如 noiseType）迁移后不再写回 localStorage
+    Object.keys(s).forEach((key) => {
+      if (!Object.prototype.hasOwnProperty.call(settingsBase, key)) delete s[key];
+    });
     s.noiseVolume = Number.isFinite(Number(s.noiseVolume)) ? Math.max(0, Math.min(1, Number(s.noiseVolume))) : 0.35;
     s.noiseAutoStop = Number.isFinite(Number(s.noiseAutoStop)) ? Math.max(0, Math.min(180, Math.round(Number(s.noiseAutoStop)))) : 0;
     s.habitRemindOn = !!s.habitRemindOn;
@@ -2312,32 +2403,7 @@
       volume: Number.isFinite(musicVolume) && rawMusic.volume !== undefined ? musicVolume : 0.8,
       netease
     };
-    const weeks = {};
-    if (isObj(data.weeks)) {
-      Object.keys(data.weeks).forEach((key) => {
-        const raw = data.weeks[key];
-        if (!isDateKey(key) || !isObj(raw)) return;
-        const subjectGoals = {};
-        if (isObj(raw.subjectGoals)) {
-          SUBJECTS.forEach(({ name }) => {
-            const value = Number(raw.subjectGoals[name]);
-            if (Number.isFinite(value) && value > 0) subjectGoals[name] = Math.min(10080, Math.round(value));
-          });
-        }
-        const review = isObj(raw.review) ? raw.review : {};
-        weeks[key] = {
-          focusTarget: Math.max(0, Math.min(10080, Math.round(Number(raw.focusTarget) || 0))),
-          taskTarget: Math.max(0, Math.min(500, Math.round(Number(raw.taskTarget) || 0))),
-          note: String(raw.note || '').slice(0, 1000),
-          subjectGoals,
-          review: {
-            good: String(review.good || '').slice(0, 2000),
-            bad: String(review.bad || '').slice(0, 2000),
-            next: String(review.next || '').slice(0, 2000)
-          }
-        };
-      });
-    }
+    const weeks = normalizeWeeks(data.weeks);
     const habits = (Array.isArray(data.habits) ? data.habits : []).filter(isObj).slice(0, 100).map((h) => {
       const records = {};
       if (isObj(h.records)) {
@@ -2372,7 +2438,17 @@
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      return raw ? normalizeState(JSON.parse(raw)) : defaultState();
+      if (!raw) return defaultState();
+      const parsed = JSON.parse(raw);
+      const next = normalizeState(parsed);
+      // 旧数据存在非周一的 weeks 键时，只回写 weeks 字段，其余原始数据保持原样
+      const weekKeys = isObj(parsed.weeks) ? Object.keys(parsed.weeks).filter(isDateKey) : [];
+      if (weekKeys.some((key) => toKey(weekStart(key)) !== key)) {
+        parsed.weeks = next.weeks;
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed)); }
+        catch (err) { console.warn('归并周数据后回写失败', err); }
+      }
+      return next;
     } catch (err) {
       console.warn('读取本地数据失败，已使用默认数据', err);
       return defaultState();
@@ -2875,6 +2951,12 @@
     if (!state.weeks[weekKey]) state.weeks[weekKey] = getWeekConfig(weekKey);
     return state.weeks[weekKey];
   }
+  // 习惯完成率统一口径：分母为 0 记 0%，超出目标按 100% 封顶
+  function habitRatePct(actual, target) {
+    const total = Number(target) || 0;
+    if (total <= 0) return 0;
+    return Math.min(100, Math.round(((Number(actual) || 0) / total) * 100));
+  }
   function getWeekStats(weekKey) {
     const startDate = weekStart(weekKey);
     const start = toKey(startDate);
@@ -2910,7 +2992,7 @@
       habitDetails,
       habitDone,
       habitTarget,
-      habitRate: habitTarget ? Math.round((habitDone / habitTarget) * 100) : 0
+      habitRate: habitRatePct(habitDone, habitTarget)
     };
   }
 
@@ -3012,7 +3094,7 @@
     $('habitList').innerHTML = state.habits.map((h) => {
       const todayDone = !!h.records[tk];
       const weekCount = Object.keys(h.records).filter((key) => h.records[key] && key >= range.start && key <= range.end).length;
-      const weekPct = Math.min(100, Math.round((weekCount / (Number(h.target) || 1)) * 100));
+      const weekPct = habitRatePct(weekCount, h.target);
       const monthPrefix = todayKey().slice(0, 7);
       const monthDays = Object.keys(h.records).filter((key) => h.records[key] && key.startsWith(monthPrefix)).length;
       const days = Array.from({ length: 7 }, (_, i) => addDays(new Date(), i - 6));
@@ -3045,6 +3127,8 @@
     let text = String(raw || '').trim();
     if (!text) return { error: '任务标题不能为空' };
     let dateKey = defaultKey || selectedKey;
+    let dateSet = false; // 先匹配到的日期生效，后续日期规则只清理文本、不再覆盖
+    let repeat = 'none';
     let subject = $('taskSubject').value || '英语';
     let priority = $('taskPriority').value || 'medium';
     let estMin = Number($('taskEstimate').value) || 25;
@@ -3053,6 +3137,7 @@
       const d = validDate(match[1], match[2], match[3]);
       if (!d) return { error: '日期无效' };
       dateKey = toKey(d);
+      dateSet = true;
       text = text.replace(match[0], ' ');
     }
     match = text.match(/(\d{1,2})月(\d{1,2})[日号]/);
@@ -3062,23 +3147,36 @@
       if (!d) return { error: '日期无效' };
       const todayDate = new Date(); todayDate.setHours(0, 0, 0, 0);
       if (d < todayDate) d = validDate(now.getFullYear() + 1, match[1], match[2]);
-      dateKey = toKey(d);
+      if (!dateSet) { dateKey = toKey(d); dateSet = true; }
+      text = text.replace(match[0], ' ');
+    }
+    // 「每周三」需先于「周X」处理：既设置每周重复，又取下一个该星期几，避免「每」残留与过期日期
+    match = text.match(/每周([一二三四五六日天])/);
+    if (match) {
+      repeat = 'weekly';
+      if (!dateSet) {
+        const offset = { 一: 0, 二: 1, 三: 2, 四: 3, 五: 4, 六: 5, 日: 6, 天: 6 }[match[1]];
+        const todayDate = new Date(); todayDate.setHours(0, 0, 0, 0);
+        let target = addDays(weekStart(todayDate), offset);
+        if (target < todayDate) target = addDays(target, 7);
+        dateKey = toKey(target);
+        dateSet = true;
+      }
       text = text.replace(match[0], ' ');
     }
     match = text.match(/(下|本|这)?周([一二三四五六日天])/);
     if (match) {
       const offset = { 一: 0, 二: 1, 三: 2, 四: 3, 五: 4, 六: 5, 日: 6, 天: 6 }[match[2]];
       const start = addDays(weekStart(new Date()), match[1] === '下' ? 7 : 0);
-      dateKey = toKey(addDays(start, offset));
+      if (!dateSet) { dateKey = toKey(addDays(start, offset)); dateSet = true; }
       text = text.replace(match[0], ' ');
     }
     match = text.match(/今天|明天|后天/);
     if (match) {
       const days = match[0] === '明天' ? 1 : match[0] === '后天' ? 2 : 0;
-      dateKey = toKey(addDays(new Date(), days));
+      if (!dateSet) { dateKey = toKey(addDays(new Date(), days)); dateSet = true; }
       text = text.replace(match[0], ' ');
     }
-    let repeat = 'none';
     match = text.match(/每天|每日/);
     if (match) {
       repeat = 'daily';
@@ -5451,7 +5549,11 @@
     doneItems.forEach(({ task, dayKey }) => {
       const arr = state.tasks[dayKey] || [];
       const idx = arr.findIndex((t) => t.id === task.id);
-      if (idx >= 0) { snapshot.push({ dayKey, task: arr[idx], idx }); arr.splice(idx, 1); }
+      if (idx >= 0) {
+        snapshot.push({ dayKey, task: arr[idx], idx });
+        arr.splice(idx, 1);
+        if (!arr.length) delete state.tasks[dayKey]; // 清空后移除空日期桶，避免残留空数组
+      }
     });
     saveState();
     renderAll();
@@ -6661,7 +6763,7 @@
     try {
       const text = await file.text();
       const data = JSON.parse(text);
-      if (!isObj(data) || !isObj(data.tasks)) throw new Error('文件格式不正确');
+      if (!isObj(data)) throw new Error('文件格式不正确');
       if (!confirm('导入将覆盖当前全部数据，确定继续吗？')) return;
       createBackup('导入前');
       state = normalizeState(data);

@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE = 'zsb-planner-v16';
+const CACHE = 'zsb-planner-v18';
 const ASSETS = ['./', './index.html', './helper.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {

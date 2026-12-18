@@ -102,7 +102,7 @@ test.describe('P1-01 旧数据归一化（normalizeState / normalizeTask / loadS
     }
   });
 
-  test.it('归一化写回 localStorage：脏数据不再残留，旧单值字段仅保留为冗余（不影响功能）', () => {
+  test.it('归一化写回 localStorage：脏数据不再残留，旧单值字段不写回', () => {
     const h = boot({ seed: legacyPayload() });
     try {
       h.app.saveState();
@@ -111,8 +111,9 @@ test.describe('P1-01 旧数据归一化（normalizeState / normalizeTask / loadS
       assert.deepStrictEqual(plain(saved.settings.noiseMix), { rain: true, waves: false, forest: false, brown: false });
       assert.strictEqual(saved.tasks['not-a-date'], undefined);
       assert.strictEqual(saved.music.tracks.length, 0);
-      // 观察项：Object.assign 会把旧 settings 的未知键原样复制，此处记录现状（P3 观察，不影响功能）
-      assert.strictEqual(saved.settings.noiseType, 'rain');
+      // noiseType 已被 noiseMix 取代：白名单剔除后不再写回，迁移结果保留在 noiseMix
+      assert.strictEqual(saved.settings.noiseType, undefined, '旧 noiseType 不应再写回 localStorage');
+      assert.strictEqual(saved.settings.noiseMix.rain, true, '旧 noiseType 应已迁移为 noiseMix.rain');
     } finally {
       h.close();
     }

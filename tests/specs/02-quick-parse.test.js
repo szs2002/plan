@@ -117,11 +117,13 @@ test.describe('P1-02 快速输入解析（parseQuickTask / parseQuickLines）', 
     assert.strictEqual(empty.error, '请输入任务内容');
   });
 
-  test.it('缺陷观察：显式日期与相对日期同时出现时，相对日期覆盖显式日期', () => {
-    // 现状：先解析 2026-03-05，随后「明天」把 dateKey 覆盖成明天。
-    // 用户直觉通常是以显式日期为准，这里如实记录当前行为（P3）。
+  test.it('显式日期优先：同时出现显式日期与相对日期时，以显式日期为准', () => {
+    // 修复后：日期规则只清理文本，不再用后匹配到的日期覆盖已识别日期。
     const r = parse('2026-03-05 明天 复习');
-    assert.strictEqual(r.task.dateKey, key(addDays(new Date(), 1)));
+    assert.strictEqual(r.task.dateKey, '2026-03-05');
     assert.strictEqual(r.task.title, '复习');
+
+    const r2 = parse('3月5日 2026-04-01 冲突');
+    assert.strictEqual(r2.task.dateKey, '2026-04-01');
   });
 });
