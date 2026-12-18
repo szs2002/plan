@@ -2022,9 +2022,9 @@
   </div>
 </div>
 
-<dialog id="settingsDialog">
+<dialog id="settingsDialog" aria-labelledby="settingsTitle">
   <form class="settings-form" id="settingsForm" autocomplete="off">
-    <h2>设置</h2>
+    <h2 id="settingsTitle">设置</h2>
     <div class="field">
       <label for="setPlanName">计划名称</label>
       <input id="setPlanName" type="text" maxlength="24" placeholder="学习自律计划">
@@ -2085,9 +2085,9 @@
   </form>
 </dialog>
 
-<dialog id="lyricDialog">
+<dialog id="lyricDialog" aria-labelledby="lyricTitle" aria-describedby="lyricTrackName">
   <form class="settings-form" id="lyricForm">
-    <h2>编辑歌词</h2>
+    <h2 id="lyricTitle">编辑歌词</h2>
     <p class="muted small lyric-name" id="lyricTrackName"></p>
     <div class="field">
       <label for="lyricInput">LRC 歌词，支持 [mm:ss.xx] 时间标签</label>
@@ -2111,9 +2111,9 @@
   </form>
 </dialog>
 
-<dialog id="taskEditDialog">
+<dialog id="taskEditDialog" aria-labelledby="taskEditHeading">
   <form class="settings-form" id="taskEditForm" autocomplete="off">
-    <h2>编辑任务</h2>
+    <h2 id="taskEditHeading">编辑任务</h2>
     <div class="field">
       <label for="editTaskTitle">任务内容</label>
       <input id="editTaskTitle" type="text" maxlength="120" placeholder="任务内容">
@@ -2167,9 +2167,9 @@
   </form>
 </dialog>
 
-<dialog id="knowEditDialog">
+<dialog id="knowEditDialog" aria-labelledby="knowEditHeading">
   <form class="settings-form" id="knowEditForm" autocomplete="off">
-    <h2>编辑知识点</h2>
+    <h2 id="knowEditHeading">编辑知识点</h2>
     <div class="field">
       <label for="editKnowTitle">知识点内容</label>
       <textarea id="editKnowTitle" rows="3" maxlength="120"></textarea>
@@ -5311,8 +5311,7 @@
     $('lyricInput').value = track.lrc || '';
     $('lyricOffset').value = String(Number(track.offset) || 0);
     $('lrcFileHint').textContent = '也可以直接粘贴歌词';
-    $('lyricDialog').showModal();
-    setTimeout(() => $('lyricInput').focus(), 60);
+    openDialog($('lyricDialog'), $('lyricInput'));
   }
 
   /* ============ 汽水音乐遥控（本地助手） ============ */
@@ -5547,7 +5546,7 @@
     $('setNotify').checked = !!s.notify;
     $('setPreAlert').checked = s.preAlert !== false;
     renderBackupList();
-    $('settingsDialog').showModal();
+    openDialog($('settingsDialog'), $('setPlanName'));
   }
 
   /* ============ 任务 / 知识点编辑 ============ */
@@ -5587,7 +5586,7 @@
     $('editTaskNotes').value = task.notes || '';
     $('editTaskSubtasks').innerHTML = (task.subtasks || []).map(editSubtaskRow).join('');
     $('editSubtaskInput').value = '';
-    $('taskEditDialog').showModal();
+    openDialog($('taskEditDialog'), $('editTaskTitle'));
   }
   function openKnowEdit(id) {
     const k = findKnowledgeById(id);
@@ -5596,8 +5595,54 @@
     $('editKnowTitle').value = k.title;
     fillSubjectOptions($('editKnowSubject'), k.subject || '其他');
     $('editKnowNotes').value = k.notes || '';
-    $('knowEditDialog').showModal();
+    openDialog($('knowEditDialog'), $('editKnowTitle'));
   }
+
+  /* ============ 对话框可访问性 ============ */
+  // 原生 <dialog> 已带模态语义与 Esc 关闭，这里补齐初始焦点、Tab 循环与关闭后的焦点归还
+  const dialogOpeners = new WeakMap();
+  function dialogFocusable(dialog) {
+    return Array.from(dialog.querySelectorAll(
+      'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
+    )).filter((el) => el.getClientRects().length > 0);
+  }
+  function openDialog(dialog, initial) {
+    dialogOpeners.set(dialog, document.activeElement);
+    dialog.showModal();
+    const target = initial || dialogFocusable(dialog)[0];
+    if (target) target.focus();
+  }
+  function restoreDialogFocus(dialog) {
+    const opener = dialogOpeners.get(dialog);
+    dialogOpeners.delete(dialog);
+    if (opener && opener.isConnected && typeof opener.focus === 'function' && opener.getClientRects().length) {
+      opener.focus();
+      return;
+    }
+    // 触发按钮可能已被重渲染或随菜单收起而隐藏，退回到当前导航项，避免焦点丢到 body
+    const nav = document.querySelector('#appNav .nav-item.active');
+    if (nav) nav.focus();
+  }
+  document.querySelectorAll('dialog').forEach((dialog) => {
+    // Tab / Shift+Tab 在对话框内循环，不落到弹窗外
+    dialog.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab') return;
+      const items = dialogFocusable(dialog);
+      if (!items.length) return;
+      const active = document.activeElement;
+      const inside = dialog.contains(active);
+      if (e.shiftKey) {
+        if (!inside || active === items[0]) { e.preventDefault(); items[items.length - 1].focus(); }
+      } else if (!inside || active === items[items.length - 1]) {
+        e.preventDefault();
+        items[0].focus();
+      }
+    });
+    // Esc、取消按钮、保存后关闭等所有路径都会触发 close：统一归还焦点
+    dialog.addEventListener('close', () => restoreDialogFocus(dialog));
+  });
+  $('taskEditDialog').addEventListener('close', () => { editingTask = null; });
+  $('knowEditDialog').addEventListener('close', () => { editingKnow = null; });
 
   /* ============ 事件绑定 ============ */
   // 顶部与导航
