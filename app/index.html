@@ -848,6 +848,15 @@
   .stat small{font-size:10px;color:var(--muted);margin-top:2px}
   .stat small.up{color:var(--success)}
   .stat small.down{color:var(--danger)}
+  /* ---------- 本周洞察 ---------- */
+  .insight-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .insight-item{display:flex;gap:10px;padding:12px 13px;border:1px solid var(--line);border-radius:12px;background:var(--card-soft)}
+  .insight-icon{flex:0 0 auto;font-size:18px;line-height:1.2}
+  .insight-body{min-width:0}
+  .insight-title{margin:0 0 3px;font-size:12.5px;font-weight:650}
+  .insight-text{margin:0;font-size:11.5px;line-height:1.6;color:var(--muted)}
+  .insight-text b{color:var(--text);font-variant-numeric:tabular-nums}
+  @media (max-width:760px){.insight-grid{grid-template-columns:1fr}}
   .week-trend{height:150px;max-width:620px}
   .week-trend .bar{width:48%;max-width:52px}
   .subject-goals-block{margin-top:22px;padding-top:18px;border-top:1px solid var(--line)}
@@ -2035,6 +2044,13 @@
         <p class="muted small hour-insight" id="hourInsight"></p>
         <h3 class="sub-title">番茄预估达成 <span class="muted small" style="font-weight:400">本周 · 偏差前三</span></h3>
         <div id="pomoAccuracy"></div>
+      </section>
+
+      <section class="card insight-card app-view" data-view-panel="review" hidden>
+        <div class="card-head">
+          <div><h2>本周洞察</h2><p class="section-caption">按真实记录自动生成，数据不足时给出提示</p></div>
+        </div>
+        <div class="insight-grid" id="insightGrid"></div>
       </section>
 
       <section class="card achievement-card app-view" data-view-panel="review" hidden>
@@ -3647,7 +3663,8 @@
       const actual = stats.subjectMinutes[name] || 0;
       const target = config.subjectGoals[name] || 0;
       const percent = target ? Math.min(100, Math.round((actual / target) * 100)) : 0;
-      return `<div class="subject-goal-row"><div class="subject-goal-head"><span class="subject" style="--c:${subjectColor(name)}"><i></i>${name}</span><span>${actual} / ${target || '未设目标'}${target ? ' 分钟' : ''}</span></div>
+      const pct = target ? Math.round((actual / target) * 100) : 0;
+      return `<div class="subject-goal-row"><div class="subject-goal-head"><span class="subject" style="--c:${subjectColor(name)}"><i></i>${name}</span><span>${actual} / ${target || '未设目标'}${target ? ` 分钟 · 达成 ${pct}%` : ''}</span></div>
         <div class="subject-goal-controls"><div class="subject-bar"><span style="width:${percent}%;background:${subjectColor(name)}"></span></div><input type="number" min="0" max="10080" step="5" value="${target || ''}" placeholder="未设目标" data-subject-goal="${name}" aria-label="${name}本周目标分钟"></div></div>`;
     }).join('');
   }
@@ -4740,6 +4757,106 @@
     }
   }
 
+  /* ============ 渲染：洞察 ============ */
+  // 近 30 天按时段聚合专注分钟，时段图与洞察结论共用同一口径
+  function hourFocusBuckets() {
+    const since = toKey(addDays(new Date(), -29));
+    const buckets = new Array(24).fill(0);
+    let count = 0;
+    state.pomos.forEach((p) => {
+      if (!p.date || p.date < since) return;
+      const mins = Number(p.minutes) || 0;
+      if (!mins) return;
+      const t = Number(p.startedAt) || (Number(p.at) || 0) - mins * 60000;
+      if (!t) return;
+      buckets[new Date(t).getHours()] += mins;
+      count++;
+    });
+    return { buckets, count, total: buckets.reduce((a, b) => a + b, 0) };
+  }
+  // 本周洞察：完成率变化、最投入科目、连续打卡、积压提示、高效时段，全部来自真实记录
+  function renderInsights() {
+    const box = $('insightGrid');
+    if (!box) return;
+    const now = new Date();
+    const cur = getWeekStats(toKey(weekStart(now)));
+    const prev = getWeekStats(toKey(addDays(weekStart(now), -7)));
+    const config = getWeekConfig(cur.weekKey);
+    const overdue = overdueEntries();
+    const streak = calcStreak();
+    const hour = hourFocusBuckets();
+
+    // 完全没有可分析的数据：整块空状态，并写明生成门槛
+    if (!cur.taskTotal && !prev.taskTotal && !hour.total && !streak && !overdue.length) {
+      box.innerHTML = '<div class="empty-state compact"><span class="es-icon" aria-hidden="true">🔍</span><p class="es-text">数据还不够生成洞察</p><p class="es-sub">完成至少 1 个任务或 1 个番茄后，这里会自动总结完成率变化、投入最多的科目、连续打卡与积压情况</p></div>';
+      return;
+    }
+
+    const items = [];
+
+    // 1. 任务完成率：本周 vs 上周
+    let rateText;
+    if (cur.taskTotal || prev.taskTotal) {
+      const curRate = cur.taskTotal ? Math.round((cur.taskDone / cur.taskTotal) * 100) : 0;
+      if (prev.taskTotal) {
+        const prevRate = Math.round((prev.taskDone / prev.taskTotal) * 100);
+        const diff = curRate - prevRate;
+        const trend = diff === 0 ? '持平' : diff > 0 ? `提升 <b>${diff}</b> 个百分点` : `下降 <b>${-diff}</b> 个百分点`;
+        rateText = `本周完成率 <b>${curRate}%</b>（${cur.taskDone}/${cur.taskTotal}），较上周 ${prevRate}%（${prev.taskDone}/${prev.taskTotal}）${trend}。`;
+      } else {
+        rateText = `本周完成率 <b>${curRate}%</b>（${cur.taskDone}/${cur.taskTotal}）；上周没有任务记录，暂无法比较。`;
+      }
+    } else {
+      rateText = '本周和上周都没有任务记录，完成率数据不足；先添加一个任务吧。';
+    }
+    items.push({ icon: '📈', title: '任务完成率', text: rateText });
+
+    // 2. 最投入的科目：本周专注分钟最高的一项
+    const subjects = Object.keys(cur.subjectMinutes).map((name) => [name, cur.subjectMinutes[name]]).sort((a, b) => b[1] - a[1]);
+    if (subjects.length) {
+      const [name, mins] = subjects[0];
+      const target = config.subjectGoals[name] || 0;
+      const share = cur.focus ? Math.round((mins / cur.focus) * 100) : 0;
+      const targetText = target ? `，目标 ${target} 分钟（达成 ${Math.round((mins / target) * 100)}%）` : '，本周未设该科目标';
+      items.push({ icon: '📚', title: '最投入的科目', text: `本周投入最多的是 <b>${name}</b>，共 <b>${mins}</b> 分钟，占本周专注 ${share}%${targetText}。` });
+    } else {
+      items.push({ icon: '📚', title: '最投入的科目', text: '本周还没有番茄记录，完成第一个番茄后即可看到投入最多的科目。' });
+    }
+
+    // 3. 连续打卡
+    items.push({
+      icon: '🔥',
+      title: '连续打卡',
+      text: streak
+        ? `已连续打卡 <b>${streak} 天</b>，累计专注 <b>${totalMinutes()}</b> 分钟。`
+        : '连续打卡 <b>0 天</b>；今天在专注页点击打卡，即可开始新的连续记录。'
+    });
+
+    // 4. 拖延与积压：优先提示逾期任务，没有逾期则看今天剩余
+    if (overdue.length) {
+      const earliest = overdue[0].dayKey;
+      items.push({ icon: '⏳', title: '拖延与积压', text: `有 <b>${overdue.length} 个</b>逾期任务未完成，最早来自 ${earliest.slice(5)}，建议顺延到今天或直接清理。` });
+    } else {
+      const undoneToday = (state.tasks[todayKey()] || []).filter((t) => !t.done).length;
+      items.push({
+        icon: '⏳',
+        title: '拖延与积压',
+        text: undoneToday ? `没有逾期任务；今天还有 <b>${undoneToday} 个</b>任务待完成。` : '没有逾期任务，今天的任务也已完成，节奏保持得不错。'
+      });
+    }
+
+    // 5. 高效时段：门槛为近 30 天至少 3 个番茄且满 60 分钟
+    if (hour.count >= 3 && hour.total >= 60) {
+      const hmax = Math.max(...hour.buckets);
+      const best = hour.buckets.indexOf(hmax);
+      items.push({ icon: '🕒', title: '高效时段', text: `近 30 天高效时段是 <b>${pad(best)}:00–${pad((best + 1) % 24)}:00</b>，该时段累计 <b>${hmax}</b> 分钟，占近 30 天专注 ${Math.round((hmax / hour.total) * 100)}%。` });
+    } else {
+      items.push({ icon: '🕒', title: '高效时段', text: `近 30 天专注 <b>${hour.total}</b> 分钟（${hour.count} 个番茄），不足 60 分钟或 3 个番茄，暂不判断高效时段。` });
+    }
+
+    box.innerHTML = items.map((it) => `<div class="insight-item"><span class="insight-icon" aria-hidden="true">${it.icon}</span><div class="insight-body"><p class="insight-title">${it.title}</p><p class="insight-text">${it.text}</p></div></div>`).join('');
+  }
+
   /* ============ 渲染：统计 ============ */
   function renderStats() {
     const tk = todayKey();
@@ -4793,19 +4910,10 @@
     }
 
     // 专注时段分布（近 30 天，按开始时间归入小时）
-    const since = toKey(addDays(new Date(), -29));
-    const buckets = new Array(24).fill(0);
-    state.pomos.forEach((p) => {
-      if (!p.date || p.date < since) return;
-      const mins = Number(p.minutes) || 0;
-      if (!mins) return;
-      const t = Number(p.startedAt) || (Number(p.at) || 0) - mins * 60000;
-      if (!t) return;
-      const h = new Date(t).getHours();
-      buckets[h] += mins;
-    });
+    const hourData = hourFocusBuckets();
+    const buckets = hourData.buckets;
     const hmax = Math.max(0, ...buckets);
-    const htotal = buckets.reduce((a, b) => a + b, 0);
+    const htotal = hourData.total;
     $('hourChartScale').textContent = htotal ? `累计 ${htotal} 分钟` : '近 30 天';
     $('hourChart').innerHTML = htotal
       ? buckets.map((v, h) => `<div class="hour-col${v > 0 && v === hmax ? ' peak' : ''}" title="${pad(h)}:00 · ${v} 分钟">
@@ -5195,7 +5303,7 @@
     knowledge: [renderKnowledge, renderMistakes, renderReviewQueue],
     focus: [renderTimerTaskSelect, renderFocusTaskChips, renderNextUp, renderFocusQuote, renderTimer, renderFocusGoal, renderFocusTimeline, renderNoiseUI, renderCheckin],
     tools: [renderMusicWindow, renderNetease],
-    review: [renderStats, renderBadges, renderHeatmap, renderMonthReport, renderWeeklyReport, renderSubjectGoals, renderReview]
+    review: [renderInsights, renderStats, renderBadges, renderHeatmap, renderMonthReport, renderWeeklyReport, renderSubjectGoals, renderReview]
   };
   const dirtyViews = new Set();
   let viewsHydrated = false;
