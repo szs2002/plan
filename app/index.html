@@ -621,6 +621,24 @@
   .section-title-row h3{font-size:13.5px;margin:0}
   #workspace[data-active-view="plan"] .today-overview-card{grid-column:1/-1}
   .plan-columns{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1.45fr) minmax(280px,.8fr);gap:18px;align-items:start}
+  /* ---------- 可折叠卡片（周目标 / 习惯） ---------- */
+  .fold-card{padding:0;overflow:hidden}
+  .fold-card > .fold-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0;padding:15px 20px;min-height:44px;cursor:pointer;list-style:none;flex-wrap:wrap}
+  .fold-card > .fold-head::-webkit-details-marker{display:none}
+  .fold-card > .fold-head:hover{background:var(--card-soft)}
+  .fold-card > .fold-head h2{font-size:15.5px;margin:0;letter-spacing:.2px}
+  .fold-title{min-width:0}
+  .fold-title .section-caption{margin:2px 0 0}
+  .fold-meta{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;font-variant-numeric:tabular-nums}
+  .fold-caret{width:7px;height:7px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);transition:transform .18s ease;display:inline-block;margin:0 2px}
+  .fold-card[open] > .fold-head .fold-caret{transform:rotate(-135deg)}
+  .fold-body{padding:2px 20px 18px}
+  @media (max-width:760px){
+    .fold-body{padding:2px 16px 16px}
+    .fold-card > .fold-head{padding:14px 16px}
+    .fold-meta{font-size:11px}
+    .fold-meta #weekGoalRange{display:none}
+  }
   .plan-col{display:flex;flex-direction:column;gap:18px;min-width:0}
   #workspace[data-active-view="focus"] .timer-card{grid-column:1}
   #workspace[data-active-view="focus"] .checkin-card{grid-column:2;align-self:start}
@@ -1420,8 +1438,16 @@
 
       </div>
       <div class="plan-col">
-      <section class="card week-goals-card app-view" data-view-panel="plan">
-        <div class="card-head"><h2>本周目标</h2><span class="muted small" id="weekGoalRange"></span></div>
+      <details class="card fold-card week-goals-card app-view" data-view-panel="plan" id="weekGoalsCard">
+        <summary class="fold-head">
+          <h2>本周目标</h2>
+          <span class="fold-meta">
+            <span class="muted small" id="weekGoalFoldMeta"></span>
+            <span class="muted small" id="weekGoalRange"></span>
+            <i class="fold-caret" aria-hidden="true"></i>
+          </span>
+        </summary>
+        <div class="fold-body">
         <form id="weekGoalsForm" class="week-goals-form">
           <div class="field-row">
             <div class="field"><label for="weekFocusTarget">专注目标（分钟）</label><input id="weekFocusTarget" type="number" min="0" max="10080" step="5" placeholder="例如 600"></div>
@@ -1431,10 +1457,21 @@
           <div class="goal-progress" id="weekGoalProgress"></div>
           <button class="btn ghost small" type="submit">保存本周目标</button>
         </form>
-      </section>
+        </div>
+      </details>
 
-      <section class="card habits-card app-view" data-view-panel="plan">
-        <div class="card-head"><div><h2>习惯打卡</h2><p class="section-caption">用轻量记录保持稳定节奏</p></div><span class="muted small">近 7 天</span></div>
+      <details class="card fold-card habits-card app-view" data-view-panel="plan" id="habitsCard">
+        <summary class="fold-head">
+          <div class="fold-title">
+            <h2>习惯打卡</h2>
+            <p class="section-caption">用轻量记录保持稳定节奏</p>
+          </div>
+          <span class="fold-meta">
+            <span class="muted small" id="habitFoldMeta"></span>
+            <i class="fold-caret" aria-hidden="true"></i>
+          </span>
+        </summary>
+        <div class="fold-body">
         <form id="habitForm" class="habit-form">
           <input id="habitTitle" type="text" maxlength="60" placeholder="例如：每天背单词" aria-label="习惯名称">
           <input id="habitTarget" type="number" min="1" max="7" value="7" title="每周目标次数" aria-label="每周目标次数">
@@ -1447,7 +1484,8 @@
         </div>
         <div class="habit-list" id="habitList"></div>
         <p class="empty" id="habitEmpty">添加一个想长期坚持的小习惯</p>
-      </section>
+        </div>
+      </details>
       </div>
       </div>
 
@@ -3142,6 +3180,7 @@
       { label: '专注目标', actual: stats.focus, target: config.focusTarget, unit: '分钟' },
       { label: '完成任务', actual: stats.taskDone, target: config.taskTarget, unit: '项' }
     ];
+    $('weekGoalFoldMeta').textContent = `专注 ${stats.focus}/${config.focusTarget || '—'} · 任务 ${stats.taskDone}/${config.taskTarget || '—'}`;
     $('weekGoalProgress').innerHTML = goals.map((g) => {
       const percent = g.target ? Math.min(100, Math.round((g.actual / g.target) * 100)) : 0;
       return `<div><div class="goal-progress-head"><span>${g.label}</span><b>${g.actual} / ${g.target || '未设目标'}${g.target ? ' ' + g.unit : ''}</b></div><div class="progress"><div style="width:${percent}%"></div></div></div>`;
@@ -3163,6 +3202,11 @@
     const tk = todayKey();
     const range = weekRange(new Date());
     $('habitEmpty').hidden = state.habits.length > 0;
+    const habitMet = state.habits.filter((h) => {
+      const weekCount = Object.keys(h.records || {}).filter((key) => h.records[key] && key >= range.start && key <= range.end).length;
+      return weekCount >= (Number(h.target) || 1);
+    }).length;
+    $('habitFoldMeta').textContent = state.habits.length ? `本周 ${habitMet}/${state.habits.length} 已达标` : '近 7 天';
     $('habitList').innerHTML = state.habits.map((h) => {
       const todayDone = !!h.records[tk];
       const weekCount = Object.keys(h.records).filter((key) => h.records[key] && key >= range.start && key <= range.end).length;
@@ -6961,6 +7005,31 @@
   restoreLocalMusic();
   renderRemoteStatus(false);
   setTimeout(() => checkRemote(false), 900);
+
+  /* ============ 计划页折叠卡（状态仅本次会话保持） ============ */
+  const foldCards = ['weekGoalsCard', 'habitsCard'];
+  const foldTouched = {};
+  let foldApplying = false;
+  function applyFoldDefaults() {
+    const narrow = window.matchMedia('(max-width: 760px)').matches;
+    foldApplying = true;
+    foldCards.forEach((id) => {
+      const el = $(id);
+      if (!el || id in foldTouched) return;
+      el.open = !narrow;
+    });
+    setTimeout(() => { foldApplying = false; }, 0);
+  }
+  foldCards.forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener('toggle', () => {
+      if (foldApplying) return;
+      foldTouched[id] = el.open;
+    });
+  });
+  applyFoldDefaults();
+  window.addEventListener('resize', applyFoldDefaults);
 
   /* ============ PWA 安装入口 ============ */
   let deferredInstallPrompt = null;
