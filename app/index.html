@@ -258,6 +258,31 @@
     font-size:14px;line-height:1;padding:0 2px;border-radius:6px;flex:0 0 auto;
   }
   .edit:hover{color:var(--brand)}
+  /* ---------- 任务行更多操作（移动端收纳） ---------- */
+  .task-more{display:none}
+  .task-menu{display:none}
+  @media (max-width:760px){
+    .task{position:relative}
+    .task > .edit,.task > .del{display:none}
+    .task-more{
+      display:grid;place-items:center;width:44px;height:44px;flex:0 0 auto;margin-left:auto;
+      border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text);
+      font-size:18px;line-height:1;cursor:pointer;
+    }
+    .task-more[aria-expanded="true"]{border-color:var(--brand);color:var(--brand);background:rgba(var(--brand-rgb),.08)}
+    .task-menu{
+      position:fixed;z-index:130;display:flex;flex-direction:column;
+      min-width:168px;padding:6px;border-radius:12px;border:1px solid var(--line);background:var(--card);
+      box-shadow:0 16px 40px rgba(20,32,70,.22);
+    }
+    .task-menu[hidden]{display:none}
+    .task-menu button{
+      appearance:none;border:0;background:transparent;font:inherit;font-size:13px;color:var(--text);
+      text-align:left;min-height:44px;padding:0 12px;border-radius:9px;cursor:pointer;
+    }
+    .task-menu button:hover,.task-menu button:active{background:var(--card-soft)}
+    .task-menu button.danger{color:var(--danger)}
+  }
   .drag-handle{font-size:14px;line-height:1.4;color:var(--muted);cursor:grab;user-select:none;flex:0 0 auto;opacity:.55;padding:0 1px}
   .drag-handle:hover{opacity:1;color:var(--brand)}
   .task.dragging{opacity:.45;border-color:var(--brand)}
@@ -3563,6 +3588,13 @@
             <div class="subtask-add"><input type="text" data-sub-input maxlength="120" placeholder="添加子任务"><button class="btn tiny ghost" type="button" data-sub-add>添加</button></div>
           </details>
         </div>
+        <button type="button" class="task-more" data-more aria-haspopup="true" aria-expanded="false" title="更多操作" aria-label="更多操作">⋯</button>
+        <div class="task-menu" data-menu hidden role="menu">
+          <button type="button" role="menuitem" data-postpone>顺延到明天</button>
+          <button type="button" role="menuitem" data-top>置顶任务</button>
+          <button type="button" role="menuitem" data-edit>编辑任务</button>
+          <button type="button" role="menuitem" class="danger" data-del>删除任务</button>
+        </div>
         <button type="button" class="edit" data-postpone title="顺延到明天" aria-label="顺延到明天">→</button>
         <button type="button" class="edit" data-top title="置顶任务" aria-label="置顶任务">↑</button>
         <button type="button" class="edit" data-edit title="编辑任务" aria-label="编辑任务">✎</button>
@@ -5638,9 +5670,44 @@
     renderAll();
     if (spawnedKey) toast(`已完成，下一次重复任务安排在 ${spawnedKey.slice(5)}`);
   });
+  function closeTaskMenus() {
+    document.querySelectorAll('#taskList [data-menu]').forEach((menu) => { menu.hidden = true; });
+    document.querySelectorAll('#taskList [data-more]').forEach((btn) => btn.setAttribute('aria-expanded', 'false'));
+  }
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('[data-more]') || e.target.closest('[data-menu]')) return;
+    closeTaskMenus();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeTaskMenus();
+  });
+  window.addEventListener('scroll', closeTaskMenus, true);
+  window.addEventListener('resize', closeTaskMenus);
   $('taskList').addEventListener('click', (e) => {
     const li = e.target.closest('li[data-id]');
     if (!li) return;
+    const moreBtn = e.target.closest('[data-more]');
+    if (moreBtn) {
+      const menu = li.querySelector('[data-menu]');
+      const shouldOpen = !!menu && menu.hidden;
+      closeTaskMenus();
+      if (menu && shouldOpen) {
+        menu.hidden = false;
+        moreBtn.setAttribute('aria-expanded', 'true');
+        // 卡片带 viewIn 动画（transform 会形成包含块），fixed 坐标需换算到包含块坐标系
+        const rect = moreBtn.getBoundingClientRect();
+        const w = menu.offsetWidth || 168;
+        const h = menu.offsetHeight || 0;
+        const anchor = menu.offsetParent;
+        const base = anchor ? anchor.getBoundingClientRect() : { left: 0, top: 0 };
+        const left = Math.min(Math.max(8, rect.right - w), window.innerWidth - w - 8);
+        let top = rect.bottom + 4;
+        if (top + h > window.innerHeight - 12 && rect.top - h - 4 > 8) top = rect.top - h - 4;
+        menu.style.left = `${Math.round(left - base.left)}px`;
+        menu.style.top = `${Math.round(top - base.top)}px`;
+      }
+      return;
+    }
     if (e.target.closest('[data-sub-add]')) { addInlineSubtask(li); return; }
     const dayKey = li.dataset.day;
     if (e.target.closest('[data-star]')) {
